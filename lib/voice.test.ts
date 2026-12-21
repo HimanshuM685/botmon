@@ -63,3 +63,8 @@ it("describes their usual typing for reads without telling the model to copy it"
   expect(b).toContain("<their_usual>");
   expect(b).not.toMatch(/do not|Stay near|must look like/);
 });
+
+it("hard habits are enforced on a draft: lowercase, no full stop, no greeting, no exclamation mark", () => {
+  const plain = voiceProfile(Array.from({ length: 30 }, (_, i) => ({ sender: "Me", text: i % 2 ? "nahi yaar kal baat karte hain" : "ok", ts: Date.UTC(2026, 10, 1) + i * 60_000 })), "Me")!;
+  expect(applyVoice("Hey! That sounds great. Let's talk tomorrow.", plain)).toBe("that sounds great. let's talk tomorrow");
+});

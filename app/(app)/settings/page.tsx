@@ -6,6 +6,7 @@ import { DeleteAccountButton } from "@/components/delete-account-button";
 import { KeyForm } from "@/components/key-form";
 import { KeyModel } from "@/components/key-model";
 import { ConfirmButton } from "@/components/confirm-button";
+import { ReplyDetailsToggle } from "@/components/reply-details";
 
 export const metadata = { title: "Settings" };
 
@@ -57,6 +58,11 @@ export default async function Settings() {
           <h3 className="mb-5 font-medium">{keys.length ? "Add or replace a key" : "Add a key"}</h3>
           <KeyForm />
         </div>
+      </section>
+
+      <section className="space-y-4">
+        <h2 className="display text-2xl">Coach</h2>
+        <ReplyDetailsToggle />
       </section>
 
       <section className="space-y-4">

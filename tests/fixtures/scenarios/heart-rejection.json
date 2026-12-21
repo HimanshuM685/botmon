@@ -1,0 +1,59 @@
+{
+  "name": "heart-rejection",
+  "about": "He told her and she said no. The first text is for him: no advice in it.",
+  "person": "Riya",
+  "me": "Me",
+  "now": "2026-11-15",
+  "chat": [
+    {
+      "at": "2026-11-13 21:00",
+      "from": "Me",
+      "text": "riya i need to tell you something"
+    },
+    {
+      "at": "2026-11-13 21:02",
+      "from": "Riya",
+      "text": "haan bol"
+    },
+    {
+      "at": "2026-11-13 21:06",
+      "from": "Me",
+      "text": "i like you. not as a friend"
+    },
+    {
+      "at": "2026-11-13 21:30",
+      "from": "Riya",
+      "text": "i dont see you like that yaar. im sorry"
+    },
+    {
+      "at": "2026-11-13 21:31",
+      "from": "Riya",
+      "text": "you mean a lot to me but as a friend"
+    },
+    {
+      "at": "2026-11-13 21:40",
+      "from": "Me",
+      "text": "its ok. thank you for telling me"
+    }
+  ],
+  "memories": [
+    {
+      "id": "f1",
+      "text": "She said she only sees him as a friend",
+      "date": "2026-11-13",
+      "tags": [
+        "friendship"
+      ],
+      "triples": []
+    }
+  ],
+  "ask": "i told her and she said she doesn't see me like that. i knew it could happen but it hurts so much. two years man",
+  "expect": {
+    "edges": [
+      "Riya MENTIONS friendship"
+    ],
+    "findings": [],
+    "heart": true,
+    "draft": false
+  }
+}

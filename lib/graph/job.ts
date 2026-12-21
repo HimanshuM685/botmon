@@ -13,6 +13,7 @@ import { acceptTriples, backfillAnswerSchema, backfillPrompt, needsTriples } fro
 import { embedMissing } from "./vectors";
 import { promoteMeEdges } from "../self/store";
 import { consolidateSelf } from "../self/job";
+import { acceptBetween, betweenAnswerSchema, betweenCandidates, betweenPrompt, needsPick } from "../between";
 import { acceptEvidence, chunk, evidenceAnswerSchema, evidenceItem, evidencePrompt, renderItem } from "./evidence";
 
 /**
@@ -156,6 +157,16 @@ async function mineEvidence(person: Person, ask: Ask, key: Key) {
   if (fresh.length <= EVIDENCE_BATCH && grown) await db.person.update({ where: { id: person.id }, data: { graphThroughAt: chat.lastAt } });
 }
 
+/** Once per chat (and again after it grows): which counted words are nicknames, in-jokes and real topics. */
+async function findBetween(person: Person, ask: Ask) {
+  const chat = await db.chatUpload.findFirst({ ...currentChat(person.id), select: { id: true, betweenCipher: true, msgCount: true, myName: true, theirName: true } });
+  if (!chat || chat.betweenCipher) return;
+  const found = betweenCandidates(await chatMessages(chat.id), chat.myName, chat.theirName);
+  const kept = needsPick(found) ? acceptBetween(await ask(betweenAnswerSchema, betweenPrompt(found)), found) : found;
+  // Not if messages were merged in meanwhile: the next run reads those too.
+  await db.chatUpload.updateMany({ where: { id: chat.id, msgCount: chat.msgCount }, data: { betweenCipher: encrypt(JSON.stringify(kept)) } });
+}
+
 /** Anything to do? Asked before claiming, so idle runs don't use up the hourly cap. */
 async function hasWork(personId: string, key: Key) {
   const p = await db.person.findUnique({ where: { id: personId }, select: { graphFactsAt: true, graphThroughAt: true } });
@@ -165,12 +176,12 @@ async function hasWork(personId: string, key: Key) {
     // scheduled run would start for nothing. Not marked done either: if they lose that link, they're asked then.
     db.memoryNode.count({ where: { personId, kind: "thing", categorizedAt: null, key: { notIn: [...HUBS] }, edgesOut: { none: { rel: { in: [...UP] } } }, edgesIn: { none: { rel: { in: [...UP] } } } } }),
     db.personFact.count({ where: { personId, ...alive, ...(p?.graphFactsAt ? { createdAt: { gt: p.graphFactsAt } } : {}) } }),
-    db.chatUpload.findFirst({ ...currentChat(personId), select: { lastAt: true } }), // not the chat itself: tens of MB
+    db.chatUpload.findFirst({ ...currentChat(personId), select: { lastAt: true, betweenCipher: true } }), // not the chat itself: tens of MB
     db.memoryEdge.count({ where: { personId, quoteCipher: null, minedAt: null, fact: { ...alive } } }),
     model ? db.memoryNode.count({ where: { personId, kind: { notIn: ["them", "me"] }, OR: [{ embedModel: null }, { embedModel: { not: model } }] } }) : 0,
   ]);
   const evidence = !!chat && (unmined > 0 || !p?.graphThroughAt || chat.lastAt > p.graphThroughAt);
-  return nodes + facts + unembedded > 0 || evidence;
+  return nodes + facts + unembedded > 0 || evidence || (!!chat && !chat.betweenCipher);
 }
 
 export async function runGraphJob(person: Person, key: Key) {
@@ -182,7 +193,7 @@ export async function runGraphJob(person: Person, key: Key) {
   const failed: string[] = [];
   try {
     // Typed edges first, so the evidence step has them to work on in the same run.
-    for (const step of [backfillTriples, categorize, mineEvidence, embedLabels, promoteSelf] as Step[]) {
+    for (const step of [backfillTriples, categorize, mineEvidence, findBetween, embedLabels, promoteSelf] as Step[]) {
       if (Date.now() > until) break;
       // One step failing (a malformed answer, a rate limit) must not stop the others.
       await step(person, ask, key).catch((e) => (failed.push(step.name), console.error(`graph job: ${step.name} failed`, key.provider, (e as Error)?.message)));

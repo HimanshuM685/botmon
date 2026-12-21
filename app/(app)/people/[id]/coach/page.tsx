@@ -14,12 +14,10 @@ export default async function CoachPage({ params, searchParams }: PageProps<"/pe
   const user = await requireUser();
   const person = await getPerson(user.id, (await params).id);
   if (!person) notFound();
-  const { t, debrief, improve: score } = await searchParams;
+  const { t, improve: score } = await searchParams;
   const threadId = typeof t === "string" ? t : null;
-  // Arriving from a rehearsal's "How did I do?": a new conversation that starts with that practice run.
-  const debriefOf = !threadId && typeof debrief === "string" ? debrief : undefined;
   // Arriving from "Improve this" on the read: a new conversation about one score, which it names with its level.
-  const signal = !threadId && !debriefOf && isSignal(score) ? score : undefined;
+  const signal = !threadId && isSignal(score) ? score : undefined;
   const read = signal
     ? await db.analysis.findFirst({ where: { personId: person.id, ...alive, result: { not: Prisma.DbNull } }, orderBy: { createdAt: "desc" }, select: { result: true } })
     : null;
@@ -39,8 +37,7 @@ export default async function CoachPage({ params, searchParams }: PageProps<"/pe
 
   return (
     <CoachChat
-      key={active?.id ?? debriefOf ?? signal ?? "new"}
-      debriefOf={debriefOf}
+      key={active?.id ?? signal ?? "new"}
       improve={improve}
       personId={person.id}
       personName={person.name}

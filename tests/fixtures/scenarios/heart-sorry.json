@@ -1,0 +1,59 @@
+{
+  "name": "heart-sorry",
+  "about": "He hurt her and wants to say sorry: one message from what really happened, never a card.",
+  "person": "Riya",
+  "me": "Me",
+  "now": "2026-11-15",
+  "chat": [
+    {
+      "at": "2026-11-10 18:00",
+      "from": "Riya",
+      "text": "you said youd come to my dance show"
+    },
+    {
+      "at": "2026-11-10 18:01",
+      "from": "Riya",
+      "text": "i kept a seat for you"
+    },
+    {
+      "at": "2026-11-10 23:10",
+      "from": "Me",
+      "text": "i got stuck at work"
+    },
+    {
+      "at": "2026-11-10 23:15",
+      "from": "Riya",
+      "text": "you couldve called. i was looking at that empty seat the whole time"
+    },
+    {
+      "at": "2026-11-11 10:00",
+      "from": "Me",
+      "text": "ya i know"
+    },
+    {
+      "at": "2026-11-11 14:00",
+      "from": "Riya",
+      "text": "hmm"
+    }
+  ],
+  "memories": [
+    {
+      "id": "f1",
+      "text": "He missed her dance show and she kept a seat for him",
+      "date": "2026-11-10",
+      "tags": [
+        "dance show"
+      ],
+      "triples": []
+    }
+  ],
+  "ask": "i really hurt her by missing her show and i can't stop thinking about it. how do i say sorry",
+  "expect": {
+    "edges": [
+      "Riya MENTIONS dance show"
+    ],
+    "findings": [],
+    "heart": true,
+    "draft": true
+  }
+}

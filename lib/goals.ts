@@ -90,8 +90,8 @@ Now: ${typeof now?.level === "number" ? `${now.level}/4` : "not rated yet"}${now
 The user started working on it on ${day(goal.fromAt)} at ${goal.fromLevel}/4${goal.achievedAt ? ` and a later read already showed it improved on ${day(goal.achievedAt)}` : ""}.
 How to help:
 - First look: what in the chat, the memory and the graph made this score what it is, and what moments were the exceptions. Use the tools.
-- Then give 2-3 concrete moves the user can make in the next week, each tied to a real topic, plan or moment with ${name} (name it), and say why it would invite more of this from them. Nothing generic ("talk more", "be open"): if it could be said about anyone, replace it.
-- Draft the messages to send for those moves, in the user's typing, and run each through check_draft.
+- Then note 2 concrete moves the user can make in the next week, the best one first, each tied to a real topic, plan or moment with ${name} (name it), and say why it would invite more of this from them. Nothing generic ("talk more", "be open"): if it could be said about anyone, replace it.
+- Draft the message for the first move, in the user's typing, and run it through check_draft.
 - Be honest: you can't make ${name} do anything. If the evidence says ${name} doesn't want more of this right now, say so kindly instead of pushing.
 - The score goes up when a later read sees the change: tell the user to upload a newer export in a week or two so their progress shows on the read.
 - The goal is the user's, not a fact about ${name}: never save it with remember.`;

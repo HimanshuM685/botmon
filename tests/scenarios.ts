@@ -21,7 +21,7 @@ export type Scenario = {
   ask: string;
   not?: string[];
   notEdges?: string[];
-  expect: { edges: string[]; findings: string[]; quote?: string; text?: string; history?: string[]; aliases?: Record<string, string[]>; kinds?: Record<string, string>; neighbours?: Record<string, string[]> };
+  expect: { edges: string[]; findings: string[]; quote?: string; /** The eval only: the user is pouring something out, so the first text holds no advice. */ heart?: boolean; /** The eval only: whether the reply should hold a message to send. */ draft?: boolean; text?: string; history?: string[]; aliases?: Record<string, string[]>; kinds?: Record<string, string>; neighbours?: Record<string, string[]> };
 };
 
 export const loadScenarios = (): Scenario[] => {

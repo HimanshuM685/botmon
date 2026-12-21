@@ -183,6 +183,9 @@ model ChatUpload {
   /// encrypt() of { me, them }: both sides' typing voices (lib/voice.ts voiceProfile), measured at upload.
   /// null on chats uploaded before voices were stored; filled lazily by getVoices (lib/data.ts)
   voiceCipher String?
+  /// encrypt() of what the two have between them: nicknames, in-jokes, topics (lib/between.ts). null until the
+  /// background job has looked, and again after new messages are merged in.
+  betweenCipher String?
   person    Person     @relation(fields: [personId], references: [id], onDelete: Cascade)
   chapters  ChatChapter[]
   episodes  ChatEpisode[]
@@ -394,18 +397,18 @@ model CoachThread {
   personId  String?
   userId    String?
   title     String
-  /// "coach" | "rehearsal" (practising with a simulation of the person; never read as memory) | "self" ("Coach me", no person)
+  /// "coach" | "self" ("Coach me", no person) | "rehearsal" (the removed Practice feature: only in the trash, never restored)
   mode      String         @default("coach")
   /// The older part of a long conversation, summarised (lib/ai/compact.ts), and the last message it covers
   summary   String?
   summaryThroughId String?
-  /// Set on a coach thread that debriefs a rehearsal. Simulated lines are loaded from that thread and never saved as facts.
-  debriefOfId String?
-  debriefOf   CoachThread?  @relation("ThreadDebrief", fields: [debriefOfId], references: [id], onDelete: SetNull)
+  /// Left over from Practice and no longer read. Drop the column once its threads are purged (30 days after 20261221090000_remove_practice).
+  debriefOfId String?       @ignore
+  debriefOf   CoachThread?  @relation("ThreadDebrief", fields: [debriefOfId], references: [id], onDelete: SetNull) @ignore
   /// Opened from "Improve this" on the read: the score goal this conversation works on
   goalId      String?
   goal        ScoreGoal?    @relation(fields: [goalId], references: [id], onDelete: SetNull)
-  debriefs    CoachThread[] @relation("ThreadDebrief")
+  debriefs    CoachThread[] @relation("ThreadDebrief") @ignore
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
   deletedAt DateTime?

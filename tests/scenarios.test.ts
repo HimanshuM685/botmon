@@ -4,7 +4,7 @@ import { buildScenario, loadScenarios } from "./scenarios";
 const scenarios = loadScenarios();
 
 it("there is a fixture for every case the brain must handle", () => {
-  expect(scenarios.map((s) => s.name)).toEqual(["changed-preference", "cheese-cost", "cooling", "hinglish-paneer-doodh", "memory-only", "open-promise", "remembered-detail", "sarcastic-fake-cost", "seafood-date", "sibling"]);
+  expect(scenarios.map((s) => s.name)).toEqual(["changed-preference", "cheese-cost", "cooling", "heart-miss-her", "heart-rejection", "heart-sorry", "hinglish-paneer-doodh", "memory-only", "open-promise", "remembered-detail", "sarcastic-fake-cost", "seafood-date", "sibling"]);
 });
 
 it.each(scenarios.map((s) => [s.name, s] as const))("%s: expected edges and findings", (_, s) => {

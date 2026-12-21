@@ -1,11 +1,9 @@
-import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { buildGraph, planMemory, type GEdge, type GNode, type Triple } from "../graph";
 import { buildCoachContext, coachTools } from "../ai/coach";
-import { buildPersonaContext } from "../ai/persona";
 import { buildMemoryReadPrompt } from "../ai/prompt";
 import { CHAR_BUDGET } from "../ai/models";
-import { commonGround, mentionsAny, SELF_SHARE, selfForPrompt, type PTrait } from "./prompt";
+import { commonGround, SELF_SHARE, selfForPrompt, type PTrait } from "./prompt";
 
 const tr = (kind: string, text: string, scope = "GLOBAL", relation: string | null = null, people = 2): PTrait => ({ kind, text, scope, relation, people, support: 3, confidence: 0.7, noEvidence: false });
 const traits = [
@@ -57,7 +55,7 @@ it("the coach sees the profile and common ground, and is told whose it is", () =
   expect(buildMemoryReadPrompt({ personName: "Riya", relation: "CRUSH", gender: "FEMALE", notes: "x", tzOffsetMin: 0, self: "- [hobby] Plays football" })).toContain("a prior for yourSide");
 });
 
-it("rememberMe: saves through the store, old stored calls still parse, and it is off in debriefs", async () => {
+it("rememberMe: saves through the store, old stored calls still parse", async () => {
   const saved: string[] = [];
   const tools = coachTools({ msgs: [], tz: 0, knownFacts: [], saveFact: async () => "x", rememberMe: async (k, t) => (saved.push(`${k}:${t}`), true) });
   const run = (i: object) => (tools.rememberMe.execute as unknown as (i: object, o: object) => Promise<unknown>)(i, {});
@@ -65,17 +63,4 @@ it("rememberMe: saves through the store, old stored calls still parse, and it is
   expect(await run({ kind: "HOBBY", text: " " })).toEqual({ saved: false });
   expect(saved).toEqual(["HOBBY:Plays football on Sundays"]);
   expect((tools.rememberMe.inputSchema as unknown as { safeParse: (i: object) => { success: boolean } }).safeParse({}).success).toBe(true);
-  const coach = readFileSync(new URL("../../app/api/people/[id]/coach/route.ts", import.meta.url), "utf8");
-  expect(coach).toContain("const tools = debriefId ? readOnly : { remember, correct, rememberMe, ...readOnly }");
-});
-
-it("the rehearsal persona never sees the user's profile", () => {
-  const ctx = buildPersonaContext({ personName: "Riya", relation: "CRUSH", gender: "FEMALE", chat: null, read: null, graph: "", boundaries: [], said: "football on sunday?", budget: 40_000 });
-  expect(ctx).not.toContain("about_user");
-  expect(mentionsAny(ctx, traits)).toBe(false);
-  const persona = readFileSync(new URL("../ai/persona.ts", import.meta.url), "utf8");
-  const rehearse = readFileSync(new URL("../../app/api/people/[id]/rehearse/route.ts", import.meta.url), "utf8");
-  for (const src of [persona, rehearse]) {
-    expect(src).not.toMatch(/lib\/self|selfForPrompt|loadSelf|commonGround/);
-  }
 });
