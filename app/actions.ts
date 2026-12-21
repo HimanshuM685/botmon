@@ -264,6 +264,9 @@ export async function restoreItem(kindInput: string, id: string): Promise<Action
   const item = await ownedItem(user.id, kind.data, id);
   if (!item) return { error: "Not found" };
 
+  // Practice was removed: its threads hold a simulation's words, so they only wait to be purged.
+  if (kind.data === "thread" && (await db.coachThread.findFirst({ where: { id, mode: "rehearsal", deletedAt: undefined }, select: { id: true } }))) return { error: "Practice was removed, so this can't be restored" };
+
   // Restoring something inside a deleted person brings the person back too.
   if (item.personDeleted) {
     if ((await db.person.count({ where: { userId: user.id, ...alive } })) >= MAX_PEOPLE)

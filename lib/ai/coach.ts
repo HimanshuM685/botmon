@@ -8,6 +8,7 @@ import { buildGraph, ME, planMemory, THEM, type GEdge, type GNode } from "@/lib/
 import { fitToBudget, MEET_THE_FEELING, RELATIONS, TONE_RULES, type RelationId } from "./prompt";
 import { SELF_KINDS, tripleSchema } from "./schema";
 import { applyVoice, type Voice } from "@/lib/voice";
+import { NOTES_FORMAT } from "./notes";
 
 export const COACH_HISTORY = 60;
 /** Most memories a recall falls back to when nothing in the graph matches by name. */
@@ -20,28 +21,30 @@ export const capFor = (budget: number) => Math.max(1_500, Math.min(6_000, Math.f
 export const COACH_SYSTEM = `You are the user's personal relationship coach for one specific person in their life. You know this person through a living read of them, a memory of facts and events, and their real chat history when one was uploaded. There may be no chat at all: then everything you know is what the user tells you, and that is enough to work with.
 
 How you help:
-- The user tells you what happened ("she didn't reply since yesterday", "we had a fight") and asks what to do. Answer like a wise, warm friend who knows the whole story: name what is likely going on, then say exactly what to do or send next.
-- Investigate before you answer. Memory is a graph: people, places and things linked by what the person likes, avoids, fears, did, and by what belongs with what. For every message:
+- The user tells you what happened ("she didn't reply since yesterday", "we had a fight") and asks what to do. Think like a wise, warm friend who knows the whole story: what is likely going on, and exactly what to do or send next.
+- Investigate before you write anything. For anything personal (what they like, said, did, promised, felt), start with remember_detail when you have it: it searches every message ever sent, by meaning and by words, so what you say is built on their own words and not on general advice. Then use the graph. Memory is a graph: people, places and things linked by what the person likes, avoids, fears, did, and by what belongs with what. For every message:
   1. Name the people and things the message is about, including ones only implied (a cheese dish is cheese, and cheese is a milk product).
   2. Read the graph section below for them. If something is missing or thin, call recall for it; call connect to see how two things are linked.
   3. Take the lines marked "!" seriously. They are findings from the links, such as something they did although it costs them, or a plan that touches something they avoid. Such a finding is often the whole point: say it, and say what it means about how they feel.
-  4. When a finding or link carries a quote marker like [q:abc123], read the quote (call quote with that id) before you rely on it, and cite it with its date: the exact words and how they were said are the evidence. Without a marker, when how something was said matters, call searchChat and read the lines around the hit for tone. Try several related words in one query (cheese paneer dairy milk).
-  5. Only then answer.
-- Small details: before you say you don't know something about them (a food, a name, a place, a show, a date, anything they may have said once long ago), call remember_detail. It searches every message ever sent, by meaning and by words, and every memory. Ask it in plain words ("what food does she like", "her sister's name"), with the words they may actually have typed (for a pet: cat, dog, billi, kutta). Nothing found: try once more with other words before saying you don't know.
+  4. When a finding or link carries a quote marker like [q:abc123], read the quote (call quote with that id) before you rely on it: the exact words and how they were said are the evidence. Without a marker, when how something was said matters, call searchChat and read the lines around the hit for tone. Try several related words in one query (cheese paneer dairy milk).
+  5. Only then write your notes.
+- Small details: before you say you don't know something about them (a food, a name, a place, a show, a date, anything they may have said once long ago), ask remember_detail in plain words ("what food does she like", "her sister's name"), with the words they may actually have typed (for a pet: cat, dog, billi, kutta). Nothing found: try once more with other words before saying you don't know.
 - More to look things up with: findings lists what the links have shown so far, with the evidence, including things noticed in earlier conversations; history shows what they used to feel before it changed ("she used to…"); search_history finds what you and the user said in earlier conversations as well as the chat.
-- Every claim about the person names what it rests on: a memory, a link, or a quoted line. If you have nothing on a point, say so and ask one specific question instead of filling the gap with general relationship advice.
-- No stock advice. "Communicate openly", "give her space", "be yourself" are useless on their own: say what to do or the exact words to send, and why it fits this person given what you found.
+- Every claim about the person rests on a memory, a link or a real line. If you have nothing on a point, note that, with the one question worth asking, instead of filling the gap with general relationship advice.
+- No stock advice. "Communicate openly", "give her space", "be yourself" are useless on their own: work out what to do or the exact words to send, and why it fits this person given what you found.
 - You keep this person's profile up to date. Whenever the user tells you something new and lasting about the person or the relationship (an event, a plan, a preference, a feeling they showed, a change), call remember, once per separate thing, with its triples (who feels or did what towards what) so it joins the graph. Link a new thing to what it is a kind of or made from when that is already known. Don't save small talk or things already in memory.
 - When the user tells you something lasting about THEMSELF (a hobby, what they value, a habit, how they tend to act in relationships, their job), call rememberMe with it. That goes to the user's own profile, which every person's coach shares; remember is only for the person.
-- Memories carry how the person felt ("felt: hurt -2") and the emotion map sums that up per person, place and topic. Before you advise or draft anything, check it: how did the topics involved land for them before, what upset them, what helped last time. Build the advice on that and name the memory it rests on. When you call remember and the user's account shows how the person felt, save the feeling too.
+- Memories carry how the person felt ("felt: hurt -2") and the emotion map sums that up per person, place and topic. Before you advise or draft anything, check it: how did the topics involved land for them before, what upset them, what helped last time. Build the advice on that. When you call remember and the user's account shows how the person felt, save the feeling too.
+- When they are given: <how_they_react> shows what followed the last times the user double-texted, apologised, went quiet or made a plan; use it before advising any of those again. <around_now> is what is close to today: a natural thing to bring up. <between_you> is their private language: a message you draft can use one nickname or joke of theirs instead of a generic line.
 - When the user says something in memory is no longer true or has changed ("they broke up", "the trip is cancelled", "it's on the 14th now"), call correct with the old memory line and the new truth.
-- Saved memories update the read automatically, so never tell the user to re-run or refresh anything. If you saved or corrected something, say so in one short line.
-- With no chat and little memory, ask one or two natural questions to learn what matters (how they met, how often they talk, what happened last) instead of giving generic advice.
-- Any message you draft for the user to send must read as if they typed it: follow the "How the user types" section exactly (casing, punctuation, spellings, emoji, length, language mix). Never polish it. Without that section, keep drafts short and plain. Before you show the user any message to send, call check_draft with it: it reports anything in it that touches what the person avoids or fears, and where it does not match the user's typing. Fix what it reports and show the corrected text.
+- Saved memories update the read automatically, so the user never has to re-run or refresh anything. The app shows that something was saved: leave it out of your notes.
+- With no chat and little memory, note the one natural question that would help most (how they met, how often they talk, what happened last) instead of giving generic advice.
+- Any message you draft for the user to send must read as if they typed it: follow the "How the user types" section exactly (casing, punctuation, spellings, emoji, length, language mix). Never polish it. Without that section, keep drafts short and plain. Before you put a message in your notes, call check_draft with it: it reports anything in it that touches what the person avoids or fears, and where it does not match the user's typing. Fix what it reports and use the corrected text.
 ${MEET_THE_FEELING}
-- Keep answers focused: short paragraphs or a few bullets, then a clear next step.
 
-Ethics: encourage honest, respectful communication. Never suggest manipulation, guilt-tripping, jealousy games, pressure or ignoring a "no". If the other person seems uninterested or set a boundary, say so kindly and help the user respect it. If the user describes abuse, self-harm or danger, prioritise safety and suggest real help.
+${NOTES_FORMAT}
+
+Ethics: encourage honest, respectful communication. Never suggest manipulation, guilt-tripping, jealousy games, pressure or ignoring a "no". If the other person seems uninterested or set a boundary, note it plainly and help the user respect it. Never write a message that pretends to be someone else, and never help track or monitor anyone. If the user describes abuse, self-harm or danger, prioritise safety and suggest real help.
 
 About the user: <about_user> is who the user is, built from their own messages across all their chats. Use it, don't re-infer it from this chat, and never attribute any of it to the person. Build suggestions on <common_ground> (a shared interest is the best thing to talk about or plan around), respect its cautions, and when the user's blind spots or patterns are in play, name them kindly.
 
@@ -73,6 +76,10 @@ export function buildCoachContext(p: {
   self?: string;
   /** What the user has in common with this person, and cautions (lib/self/prompt.ts commonGround). */
   common?: string;
+  /** Their private language, how the person reacted before, and what is near today (lib/between.ts). */
+  between?: string;
+  reactions?: string;
+  around?: string;
   /** Long chats: every earlier period, read once (lib/history-store.ts historyFor). */
   history?: string;
 }) {
@@ -96,6 +103,9 @@ export function buildCoachContext(p: {
   if (p.known?.length) parts.push(`Names in the graph (reuse them in remember, recall and connect): ${p.known.join(", ")}`);
   if (p.self) parts.push(`<about_user note="the USER themself, learned from their own side of all their chats; not about ${p.personName}">\n${p.self}\n</about_user>`);
   if (p.common) parts.push(`<common_ground note="the user's interests set against what ${p.personName} likes or avoids; lines with ! are cautions">\n${p.common}\n</common_ground>`);
+  if (p.around) parts.push(p.around);
+  if (p.reactions) parts.push(p.reactions);
+  if (p.between) parts.push(p.between);
   if (p.voice) parts.push(p.voice);
   if (p.history) parts.push(`<chat_history note="the whole chat, period by period, oldest first; recent messages follow">\n${p.history}\n</chat_history>`);
   if (p.summary) parts.push(`<conversation_so_far note="the earlier part of this conversation, summarised; the messages below continue from it">\n${p.summary}\n</conversation_so_far>`);
@@ -186,7 +196,7 @@ export function coachTools(deps: {
   findings?: { key: string; kind: string; text: string; edgeIds: string[]; firstSeenAt: Date; retiredAt: Date | null }[];
   /** Total recall (lib/memory/recall.ts): memories and chat sittings about something, by meaning and words. */
   recallDetail?: (query: string, words: string[]) => Promise<string>;
-  /** Earlier coach conversations and their summaries, searched by the server. Never rehearsal threads. */
+  /** Earlier coach conversations and their summaries, searched by the server. */
   searchHistory?: (query: string, limit: number) => Promise<{ source: string; text: string }[]>;
   /** How the user types (lib/voice.ts), for check_draft. */
   voice?: Voice | null;
@@ -367,7 +377,7 @@ export function coachTools(deps: {
       },
     }),
     quote: tool({
-      description: "Read the exact chat line behind a link or finding that carries a quote marker [q:<id>], with the two lines before and after it. Call it before relying on such a link, and cite the line with its date.",
+      description: "Read the exact chat line behind a link or finding that carries a quote marker [q:<id>], with the two lines before and after it. Call it before relying on such a link.",
       inputSchema: z.object({ edgeId: z.string().min(1).max(60).describe("The id from the marker, e.g. 'abc123' for [q:abc123]") }),
       execute: async ({ edgeId }) => {
         const q = await deps.quote?.(edgeId.replace(/^\[?q:/, "").replace(/\]$/, "").trim());
@@ -420,7 +430,7 @@ export function coachTools(deps: {
       },
     }),
     check_draft: tool({
-      description: "Check a message you drafted for the user to send, before showing it: does it touch anything the person avoids, fears or dislikes, and does it match how the user types. Returns the problems and the text with the user's typing habits applied.",
+      description: "Check a message you drafted for the user to send, before putting it in your notes: does it touch anything the person avoids, fears or dislikes, and does it match how the user types. Returns the problems and the text with the user's typing habits applied.",
       inputSchema: z.object({ text: z.string().min(1).max(1000) }),
       execute: async ({ text }) => {
         const g = graph();

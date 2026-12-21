@@ -1,33 +1,23 @@
 import { recallMemory } from "@/lib/memory/recall";
-import {
-  convertToModelMessages,
-  createIdGenerator,
-  createUIMessageStreamResponse,
-  stepCountIs,
-  streamText,
-  toUIMessageStream,
-  validateUIMessages,
-  type TextStreamPart,
-  type ToolSet,
-  type UIMessage,
-} from "ai";
+import { convertToModelMessages, validateUIMessages, type UIMessage } from "ai";
 import { db } from "@/lib/db";
 import { getChat, getChatStats, chatMessages, getVoices } from "@/lib/data";
 import { beginTurn } from "@/lib/ai/turn";
 import { Prisma } from "@/generated/prisma/client";
-import { getModel, providerError } from "@/lib/ai/provider";
+import { replyResponse } from "@/lib/ai/reply";
+import { speak } from "@/lib/ai/voice-pass";
 import { budgetFor } from "@/lib/ai/models";
 import { emotionMap, entitiesIn, FACTS_SHARE, factsWithinBudget } from "@/lib/facts";
 import { after } from "next/server";
 import { anyWordQuery, buildCoachContext, capFor, COACH_STEPS, COACH_SYSTEM, coachTools, snippet } from "@/lib/ai/coach";
-import { compactThread, recentMessages } from "@/lib/ai/thread";
+import { compactThread, recentMessages, saveReply, turnOf } from "@/lib/ai/thread";
 import { decrypt } from "@/lib/crypto";
-import { DEBRIEF_SYSTEM, rehearsalTranscript } from "@/lib/ai/persona";
 import { improveSystem, isSignal } from "@/lib/goals";
 import { buildGraph } from "@/lib/graph";
 import { loadGraphRows, saveMemories, syncGraph } from "@/lib/graph-store";
 import type { RelationId } from "@/lib/ai/prompt";
 import { voiceForPrompt } from "@/lib/voice";
+import { aroundNow, betweenForPrompt, reactions, type Between } from "@/lib/between";
 import { ingestSelf, loadSelf, namesFor, selfVoice } from "@/lib/self/store";
 import { commonGround, SELF_SHARE, selfForPrompt } from "@/lib/self/prompt";
 import { toldItem } from "@/lib/self/traits";
@@ -37,12 +27,9 @@ import { newSince } from "@/lib/graph/findings";
 import { focusNodes as focusOf } from "@/lib/graph/vectors";
 
 export const maxDuration = 120;
-// Assistant ids are minted here; client-sent ids are never trusted as row keys.
-const newId = createIdGenerator({ prefix: "msg", size: 16 });
 
 /**
  * Earlier coach conversations about this person that mention any of the words, and conversation summaries that do.
- * Rehearsal threads are never searched: what a simulation said is not something that was said.
  * ponytail: the tsvector is computed per row, no index; add a generated column + GIN index past a few thousand messages.
  */
 async function searchCoachHistory(personId: string, exceptId: string, query: string, limit: number) {
@@ -66,17 +53,11 @@ async function searchCoachHistory(personId: string, exceptId: string, query: str
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const started = await beginTurn(req, (await params).id, { mode: "coach" });
+  const started = await beginTurn(req, (await params).id);
   if (started instanceof Response) return started;
   const { userId, person, key, thread, message } = started;
-  // Set when the thread was created from a rehearsal. Later turns read the column, not message JSON.
-  const debriefId = thread.debriefOfId;
   // Opened from "Improve this": the score goal this thread works on.
   const goal = thread.goalId ? await db.scoreGoal.findFirst({ where: { id: thread.goalId, personId: person.id, deletedAt: null } }) : null;
-  const transcript = debriefId
-    ? rehearsalTranscript(await db.coachMessage.findMany({ where: { threadId: debriefId, thread: { personId: person.id, mode: "rehearsal" } }, orderBy: { createdAt: "asc" }, select: { role: true, parts: true } }), person.name)
-    : "";
-
   const [rows, { chat, msgs }, read, allFacts, graphRows, findings] = await Promise.all([
     recentMessages(thread), // after the thread's summary, when a long conversation has one
     getChat(person.id).then(async (c) => ({ chat: c, msgs: c ? await chatMessages(c.id) : [] })), // messages fetched alongside the rest
@@ -105,14 +86,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const me = await loadSelf(userId);
   const selfBlock = selfForPrompt({ ...me, relation: person.relation, budget: Math.floor(total * SELF_SHARE) });
   const common = commonGround(me.traits, graph, person.name);
-  const used = selfBlock.length + common.length + memory.chars + emotion.length + graphBrief.length + known.join(", ").length + (read ? JSON.stringify(read.result).length : 0) + rows.reduce((n, r) => n + JSON.stringify(r.parts).length, 0) + (thread.summary?.length ?? 0) + transcript.length + 6_000;
+  const used = selfBlock.length + common.length + memory.chars + emotion.length + graphBrief.length + known.join(", ").length + (read ? JSON.stringify(read.result).length : 0) + rows.reduce((n, r) => n + JSON.stringify(r.parts).length, 0) + (thread.summary?.length ?? 0) + 6_000;
   // This chat's voice, stored at upload; without a chat, the user's voice from their other chats.
   const voice = chat ? (await getVoices(chat, msgs)).me : await selfVoice(userId);
   // Long chats: what every earlier period held, read once (lib/history.ts). Whatever is read so far is used.
   const chatHistory = chat ? (await historyFor(chat, msgs, total)).text : "";
-  const chatBudget = Math.max(3_000, total - used - chatHistory.length);
+  // What the two have between them, how the person reacted before, and what is close to today.
+  const stats = chat ? await getChatStats(chat, msgs) : null;
+  const between = betweenForPrompt(chat?.betweenCipher ? (JSON.parse(decrypt(chat.betweenCipher)) as Between) : null, person.name);
+  const reacted = chat ? reactions(msgs, chat.myName, person.name, chat.tzOffset, stats!.theirMedianReplyMin) : "";
+  const around = aroundNow(facts, findings, Date.now(), chat?.tzOffset ?? 0);
+  const chatBudget = Math.max(3_000, total - used - chatHistory.length - between.length - reacted.length - around.length);
 
-  const allTools = coachTools({
+  const tools = coachTools({
     msgs,
     tz: chat?.tzOffset ?? 0,
     knownFacts: allFacts.map((f) => f.text), // incl. trashed ones, so the coach doesn't re-add what the user deleted
@@ -147,10 +133,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return !!item;
     },
   });
-  // In a debrief the coach reads simulated words, so it cannot write memory: what a simulation said is not a fact.
-  const { remember, correct, rememberMe, ...readOnly } = allTools;
-  const tools = debriefId ? readOnly : { remember, correct, rememberMe, ...readOnly };
-
   const history = rows.reverse().map((r) => ({ id: r.id, role: r.role, parts: r.parts, metadata: r.metadata ?? undefined }) as UIMessage);
   let messages: UIMessage[];
   try {
@@ -164,7 +146,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     relation: person.relation as RelationId,
     gender: person.gender,
     notes: person.notes,
-    chat: chat ? { myName: chat.myName, theirName: chat.theirName, tzOffset: chat.tzOffset, stats: await getChatStats(chat, msgs), msgs } : null,
+    chat: chat ? { myName: chat.myName, theirName: chat.theirName, tzOffset: chat.tzOffset, stats: stats!, msgs } : null,
     read: read?.result ?? null,
     facts: memory.facts,
     emotion,
@@ -176,8 +158,11 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     self: selfBlock,
     common,
     history: chatHistory,
+    between,
+    reactions: reacted,
+    around,
   });
-  // What this reply is built from, kept on the reply for the "why?" toggle.
+  // What this reply is built from, kept on the reply for "why?" under it.
   const shown = [...graph.tensions(focusNodes.map((n) => n.id), 8, true), ...graph.tensions([], 6)];
   const traceBase = {
     provider: key.provider,
@@ -190,76 +175,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     chars: { context: context.length, budget: total },
   };
 
-  const result = streamText({
-    model: getModel(key.provider, key.apiKey, key.model),
-    system: `${COACH_SYSTEM}\n\n${goal && isSignal(goal.signal) ? `${improveSystem(person.name, goal.signal, (read?.result as { signals?: Record<string, { level?: number; evidence?: string; tip?: string }> } | null)?.signals?.[goal.signal], goal)}\n\n` : ""}${debriefId ? `${DEBRIEF_SYSTEM(person.name)}\n\n<rehearsal_transcript note="practice with a SIMULATION; nothing in it was said by ${person.name} or sent to them">\n${transcript}\n</rehearsal_transcript>\n\n` : ""}${context}`,
-    messages: await convertToModelMessages(messages),
-    tools,
-    stopWhen: stepCountIs(COACH_STEPS),
-    maxRetries: 1,
-  });
-
-  // Peek until real output so a rejected key or exhausted quota becomes a clear error instead of an empty reply.
-  const it = result.stream[Symbol.asyncIterator]();
-  const buffered: TextStreamPart<ToolSet>[] = [];
-  for (;;) {
-    const n = await it.next();
-    if (n.done) break;
-    if (n.value.type === "error") {
-      console.error("coach failed", key.provider, key.model, (n.value.error as Error)?.message);
-      return Response.json({ error: providerError(n.value.error), threadId: thread.id }, { status: 502, headers: { "x-thread-id": thread.id } });
-    }
-    buffered.push(n.value);
-    if (n.value.type === "text-delta" || n.value.type === "tool-call") break;
-  }
-  const replay = new ReadableStream<TextStreamPart<ToolSet>>({
-    start(c) {
-      for (const p of buffered) c.enqueue(p);
-    },
-    async pull(c) {
-      const n = await it.next();
-      if (n.done) c.close();
-      else c.enqueue(n.value);
-    },
-    cancel: () => void it.return?.(),
-  });
-
   // After the reply: whatever the coach just remembered gets its categories and evidence, and a conversation
   // that has grown long gets its older part summarised.
   scheduleGraphJob(userId, person);
   after(() => compactThread(thread.id, person.name, key).catch((e) => console.error("compaction failed", key.provider, (e as Error)?.message)));
 
-  return createUIMessageStreamResponse({
-    headers: { "x-thread-id": thread.id },
-    stream: toUIMessageStream({
-      stream: replay,
-      tools,
-      originalMessages: messages,
-      generateMessageId: newId,
-      onEnd: async ({ messages: all, isContinuation }) => {
-        // Persist every new message (assistant replies incl. tool calls). Nothing is trimmed.
-        // Every write is scoped to this thread, so no id can touch another conversation.
-        const known = new Set(rows.map((r) => r.id));
-        const fresh = all.filter((m) => !known.has(m.id));
-        if (fresh.length)
-          await db.coachMessage.createMany({
-            data: fresh.map((m) => ({ id: m.id, threadId: thread.id, role: m.role, parts: m.parts as Prisma.InputJsonValue, metadata: (m.metadata ?? undefined) as Prisma.InputJsonValue | undefined })),
-            skipDuplicates: true,
-          });
-        const last = all.at(-1);
-        if (isContinuation && last && known.has(last.id))
-          await db.coachMessage.updateMany({ where: { id: last.id, threadId: thread.id }, data: { parts: last.parts as Prisma.InputJsonValue } });
-        await db.coachThread.update({ where: { id: thread.id }, data: { updatedAt: new Date() } });
-        if (last?.role === "assistant") {
-          const parts = last.parts as { type: string; output?: unknown }[];
-          const trace = {
-            ...traceBase,
-            steps: parts.filter((p) => p.type === "step-start").length || 1,
-            tools: parts.filter((p) => p.type.startsWith("tool-")).map((p) => ({ name: p.type.slice(5), chars: JSON.stringify(p.output ?? "").length })),
-          };
-          await db.coachMessage.updateMany({ where: { id: last.id, threadId: thread.id }, data: { trace } });
-        }
-      },
-    }),
+  const score = (read?.result as { signals?: Record<string, { level?: number; evidence?: string; tip?: string }> } | null)?.signals;
+  return replyResponse({
+    key,
+    threadId: thread.id,
+    original: messages,
+    system: [COACH_SYSTEM, goal && isSignal(goal.signal) ? improveSystem(person.name, goal.signal, score?.[goal.signal], goal) : "", context].filter(Boolean).join("\n\n"),
+    messages: await convertToModelMessages(messages),
+    tools,
+    steps: COACH_STEPS,
+    signal: req.signal,
+    temperature: 0.2,
+    speak: (notes) => speak(key, notes, { said, between, turns: rows.slice(0, -1).map(turnOf).filter((t) => t.text), voice, sources: [...msgs.map((m) => m.text), ...facts.map((f) => f.text)], signal: req.signal }),
+    save: ({ reply, trace }) => saveReply(thread.id, reply, { ...traceBase, ...trace }),
   });
 }

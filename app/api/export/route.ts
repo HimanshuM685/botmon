@@ -34,9 +34,10 @@ export async function GET() {
     people.map(async ({ chats, edges, ...p }) => ({
       ...p,
       edges: edges.map((e) => exportEdge(e, decrypt)),
-      chats: await Promise.all(chats.map(async ({ cipher, chapters, voiceCipher, ...c }) => ({
+      chats: await Promise.all(chats.map(async ({ cipher, chapters, voiceCipher, betweenCipher, ...c }) => ({
         ...c,
         voices: voiceCipher ? JSON.parse(decrypt(voiceCipher)) : null,
+        betweenYou: betweenCipher ? JSON.parse(decrypt(betweenCipher)) : null,
         messages: await loadChat(cipher),
         // What each period of a long chat held, as read (lib/history.ts).
         history: chapters.map(({ cipher: h, ...ch }) => ({ ...ch, result: JSON.parse(decrypt(h)) })),

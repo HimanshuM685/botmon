@@ -4,7 +4,6 @@ import { normalizeFact } from "../facts";
 
 /**
  * The user's own profile as prompt text, and what they have in common with a person. Pure.
- * Never given to the rehearsal persona: a simulation of the other person must not know the user's profile.
  */
 
 /** Share of a provider's budget the profile may take. */

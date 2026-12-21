@@ -1,14 +1,14 @@
-import { convertToModelMessages, createIdGenerator, stepCountIs, streamText, validateUIMessages, type UIMessage } from "ai";
+import { convertToModelMessages, createIdGenerator, validateUIMessages, type UIMessage } from "ai";
 import { after } from "next/server";
 import { z } from "zod";
 import { getUserId } from "@/lib/auth/server";
 import { db } from "@/lib/db";
 import { getActiveKey } from "@/lib/data";
-import { Prisma } from "@/generated/prisma/client";
-import { getModel, providerError } from "@/lib/ai/provider";
+import { replyResponse } from "@/lib/ai/reply";
+import { speak } from "@/lib/ai/voice-pass";
 import { budgetFor } from "@/lib/ai/models";
 import { overHourlyCap } from "@/lib/ai/turn";
-import { compactThread, recentMessages } from "@/lib/ai/thread";
+import { compactThread, recentMessages, saveReply, turnOf } from "@/lib/ai/thread";
 import { voiceForPrompt } from "@/lib/voice";
 import { allNames, loadSelf, selfVoice } from "@/lib/self/store";
 import { SELF_SHARE, selfForPrompt } from "@/lib/self/prompt";
@@ -66,19 +66,18 @@ export async function POST(req: Request) {
     voice ? voiceForPrompt(voice) : "",
   ].filter(Boolean).join("\n\n");
 
-  const result = streamText({ model: getModel(key.provider, key.apiKey, key.model), system: `${SELF_COACH_SYSTEM}\n\n${context}`, messages: await convertToModelMessages(messages), tools, stopWhen: stepCountIs(4), maxRetries: 1 });
   after(() => compactThread(thread.id, "the user themself", key).catch(() => undefined));
-  return result.toUIMessageStreamResponse({
-    headers: { "x-thread-id": thread.id },
-    originalMessages: messages,
-    generateMessageId: newId,
-    onError: (e) => providerError(e),
-    onFinish: async ({ messages: all }) => {
-      const known = new Set(rows.map((r) => r.id));
-      const fresh = all.filter((m) => !known.has(m.id));
-      if (fresh.length)
-        await db.coachMessage.createMany({ data: fresh.map((m) => ({ id: m.id, threadId: thread.id, role: m.role, parts: m.parts as Prisma.InputJsonValue })), skipDuplicates: true });
-      await db.coachThread.update({ where: { id: thread.id }, data: { updatedAt: new Date() } });
-    },
+  return replyResponse({
+    key,
+    threadId: thread.id,
+    original: messages,
+    system: `${SELF_COACH_SYSTEM}\n\n${context}`,
+    messages: await convertToModelMessages(messages),
+    tools,
+    steps: 4,
+    signal: req.signal,
+    temperature: 0.2,
+    speak: (notes) => speak(key, notes, { said: turnOf(message).text, turns: rows.slice(0, -1).map(turnOf).filter((t) => t.text), voice, sources: [profile], signal: req.signal }),
+    save: ({ reply, trace }) => saveReply(thread.id, reply, { provider: key.provider, model: key.model, history: { messages: messages.length, summarised: !!thread.summary }, ...trace }),
   });
 }

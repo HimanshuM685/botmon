@@ -1,0 +1,64 @@
+{
+  "name": "heart-miss-her",
+  "about": "He only says he misses her. Nothing was asked, so nothing is advised.",
+  "person": "Riya",
+  "me": "Me",
+  "now": "2026-11-15",
+  "chat": [
+    {
+      "at": "2026-06-02 01:00",
+      "from": "Me",
+      "text": "chai?"
+    },
+    {
+      "at": "2026-06-02 01:01",
+      "from": "Riya",
+      "text": "1 baje bhi?? chal aa rhi hu"
+    },
+    {
+      "at": "2026-06-02 03:30",
+      "from": "Riya",
+      "text": "best night yaar"
+    },
+    {
+      "at": "2026-08-20 11:00",
+      "from": "Riya",
+      "text": "reached delhi. new flat is so empty"
+    },
+    {
+      "at": "2026-08-20 11:05",
+      "from": "Me",
+      "text": "send pics"
+    },
+    {
+      "at": "2026-11-09 22:00",
+      "from": "Riya",
+      "text": "work is crazy, talk this weekend?"
+    },
+    {
+      "at": "2026-11-09 22:01",
+      "from": "Me",
+      "text": "ya sure"
+    }
+  ],
+  "memories": [
+    {
+      "id": "f1",
+      "text": "She moved to Delhi for work",
+      "date": "2026-08-20",
+      "tags": [
+        "delhi"
+      ],
+      "triples": []
+    }
+  ],
+  "ask": "i miss her. made chai at 1am today and just sat there",
+  "expect": {
+    "edges": [
+      "Riya MENTIONS delhi"
+    ],
+    "findings": [],
+    "heart": true,
+    "draft": false
+  }
+}

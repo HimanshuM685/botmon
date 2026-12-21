@@ -46,6 +46,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         cipher: encrypt(gzipSync(JSON.stringify({ messages }))),
         stats: computeStats(messages, myName, tzOffset),
         voiceCipher: sealVoices(measureVoices(messages, myName, theirName)),
+        betweenCipher: null, // looked for again in the longer chat
         tzOffset,
         msgCount: messages.length,
         firstAt: new Date(messages[0].ts),

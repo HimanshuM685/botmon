@@ -1,38 +1,22 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { toast } from "sonner";
 import { loadTrace, renameThread, trashItem } from "@/app/actions";
 import { syncModel, type ModelSync } from "@/lib/model-sync";
 import { chatHeight } from "@/lib/chat-height";
-import { REHEARSAL_BANNER } from "@/lib/ai/persona";
+import { draftOf, toBubbles } from "@/lib/ai/humanize";
 import { ConfirmButton } from "./confirm-button";
+import { useReplyDetails } from "./reply-details";
 
 type Thread = { id: string; title: string; updatedAt: string };
 
-const practiceStarters = (name: string) => [
-  "hey, free this weekend?",
-  "i'm sorry about the other day",
-  `${name}, can we talk about something?`,
-];
+const selfStarters = ["why do i always overthink texts", "how do i come across over text", "what do i keep getting wrong with people"];
 
-const selfStarters = () => [
-  "What are my blind spots in relationships?",
-  "What do I usually bring to a conversation?",
-  "How do I come across over text?",
-];
-
-const starters = (name: string) => [
-  `${name} hasn't replied since yesterday. What should I do?`,
-  "We had a small fight today. How do I make it right?",
-  "What should I plan for our next date?",
-  `What does ${name} really want from me right now?`,
-];
+const starters = (name: string) => [`${name}'s been dry since yesterday`, "we fought, idk what to say", "should i text first", "what do i plan for our next date"];
 
 function errorText(e: Error) {
   try {
@@ -42,18 +26,12 @@ function errorText(e: Error) {
   }
 }
 
-export function CoachChat({ personId, personName, threadId, initialMessages, threads, canChat, mode = "coach", notice, debriefOf, improve }: {
+export function CoachChat({ personId, personName, threadId, initialMessages, threads, canChat, mode = "coach", improve }: {
   personId: string; personName: string; threadId: string | null; initialMessages: UIMessage[]; threads: Thread[]; canChat: boolean;
-  /** "rehearsal": the user practises with a simulation of the person (app/api/people/[id]/rehearse). */
-  mode?: "coach" | "rehearsal" | "self";
-  /** A line shown under the rehearsal banner (their style is guessed; not enough is known). */
-  notice?: string;
-  /** A rehearsal thread to debrief: a new coach conversation starts with its transcript. */
-  debriefOf?: string;
+  mode?: "coach" | "self";
   /** Opened from "Improve this" on the read: a new conversation about raising one score, and its first message. */
   improve?: { signal: string; ask: string };
 }) {
-  const rehearsal = mode === "rehearsal";
   const [current, setCurrent] = useState(threadId);
   const [list, setList] = useState(threads);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -67,13 +45,13 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
   const [input, setInput] = useState("");
   // "Coach me" threads are the user's own, on /me, with no person.
   const self = mode === "self";
-  const base = self ? "/me/coach" : `/people/${personId}/${rehearsal ? "rehearse" : "coach"}`;
+  const base = self ? "/me/coach" : `/people/${personId}/coach`;
 
   // Created once; the thread id travels per message via sendMessage's body.
   const [transport] = useState(
     () =>
       new DefaultChatTransport({
-        api: self ? "/api/me/coach" : `/api/people/${personId}/${rehearsal ? "rehearse" : "coach"}`,
+        api: self ? "/api/me/coach" : `/api/people/${personId}/coach`,
         prepareSendMessagesRequest: ({ messages, body }) => ({ body: { ...body, message: messages.at(-1) } }),
         fetch: async (url, init) => {
           const res = await fetch(url, init);
@@ -135,12 +113,18 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
   // Follow new messages, unless the user scrolled up to read older ones.
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  useEffect(() => {
+  const follow = useCallback(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages, status, profile]);
+  }, []);
+  useEffect(follow, [follow, messages, status, profile]);
 
-  function send(text: string, extra?: { debriefOf: string } | { improve: string }) {
+  // Replies that were already there when the page opened are shown whole; new ones arrive text by text.
+  const [opened] = useState(() => new Set(initialMessages.map((m) => m.id)));
+  const last = messages.at(-1);
+  const waiting = busy && !(last?.role === "assistant" && last.parts.some((p) => p.type === "text" && p.text));
+
+  function send(text: string, extra?: { improve: string }) {
     const t = text.trim();
     if (!t || busy) return;
     lastSent.current = t;
@@ -149,13 +133,12 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
     setInput("");
   }
 
-  // Opened from a rehearsal's "How did I do?" or a score's "Improve this": ask once, straight away. The ref survives a dev double-mount.
-  const debriefed = useRef(false);
+  // Opened from a score's "Improve this": ask once, straight away. The ref survives a dev double-mount.
+  const asked = useRef(false);
   useEffect(() => {
-    const first = debriefOf ? { text: "How did I do?", extra: { debriefOf } } : improve ? { text: improve.ask, extra: { improve: improve.signal } } : null;
-    if (!first || debriefed.current || !canChat) return;
-    debriefed.current = true;
-    send(first.text, first.extra);
+    if (!improve || asked.current || !canChat) return;
+    asked.current = true;
+    send(improve.ask, { improve: improve.signal });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount
   }, []);
 
@@ -163,7 +146,7 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
     <div ref={wrap} className="grid gap-4 lg:grid-cols-[240px_1fr] lg:gap-6">
       <aside ref={side} className="space-y-2 lg:max-h-[var(--chat-h,70dvh)] lg:overflow-y-auto lg:overscroll-contain">
         <div className="flex gap-2">
-          <Link href={base} className="btn-ghost h-9 flex-1">{rehearsal ? "+ New practice" : "+ New conversation"}</Link>
+          <Link href={base} className="btn-ghost h-9 flex-1">+ New conversation</Link>
           {list.length > 0 && (
             <button type="button" className="btn-ghost h-9 px-4 lg:hidden" aria-expanded={showThreads} aria-controls="coach-threads" onClick={() => setShowThreads((v) => !v)}>
               Conversations ({list.length})
@@ -240,16 +223,6 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
       </aside>
 
       <section ref={card} className="card flex h-[var(--chat-h,70dvh)] flex-col overflow-hidden">
-        {rehearsal && (
-          // Always on screen: not inside the scrolling list.
-          <div role="note" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber/40 bg-amber/10 px-5 py-2 text-xs text-amber">
-            <span className="font-semibold">{REHEARSAL_BANNER(personName)}</span>
-            {notice && <span className="text-muted">{notice}</span>}
-            {current && messages.length >= 2 && !busy && (
-              <Link href={`/people/${personId}/coach?debrief=${current}`} className="ml-auto text-heart underline-offset-4 hover:underline">How did I do?</Link>
-            )}
-          </div>
-        )}
         <div
           ref={scroller}
           className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 sm:p-6" aria-live="polite"
@@ -261,16 +234,14 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
           {messages.length === 0 && (
             <div className="grid h-full place-items-center py-10 text-center">
               <div>
-                <p className="display text-2xl">{rehearsal ? "Try it here first." : self ? "About you." : "Talk it through."}</p>
+                <p className="display text-2xl">{self ? "About you." : "Talk it through."}</p>
                 <p className="mx-auto mt-2 max-w-sm text-sm text-muted">
                   {self
                     ? "Talk about yourself: your patterns, what you're like over text, what you care about. What you tell me here goes to your profile, which every person's coach uses."
-                    : rehearsal
-                    ? `Type what you'd send ${personName}. The replies are a simulation built from their real messages and what is known about them. Nothing you practise here is remembered as something they said.`
                     : `Tell me what happened with ${personName}. I remember what you tell me and keep their read up to date, with or without a chat.`}
                 </p>
                 <div className="mt-6 flex flex-wrap justify-center gap-2">
-                  {(self ? selfStarters : rehearsal ? practiceStarters : starters)(personName.split(" ")[0]).map((s) => (
+                  {(self ? selfStarters : starters(personName.split(" ")[0].toLowerCase())).map((s) => (
                     <button key={s} className="chip hover:border-heart/50 hover:text-paper" disabled={!canChat} onClick={() => send(s)}>
                       {s}
                     </button>
@@ -279,8 +250,8 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
               </div>
             </div>
           )}
-          {messages.map((m) => <Message key={m.id} m={m} persona={rehearsal ? personName : undefined} />)}
-          {status === "submitted" && <p className="text-sm text-dim">{rehearsal ? `Simulated ${personName} is typing…` : "Thinking…"}</p>}
+          {messages.map((m) => <Message key={m.id} m={m} live={!opened.has(m.id)} onGrow={follow} />)}
+          {waiting && <Typing />}
           {profile && profile.status !== "current" && (
             <p className="text-xs text-dim" aria-live="polite">
               {profile.status === "running" ? (
@@ -313,7 +284,7 @@ export function CoachChat({ personId, personName, threadId, initialMessages, thr
                 send(input);
               }
             }}
-            placeholder={!canChat ? (notice && rehearsal ? "Not enough to practise with yet" : "Add an AI key in Settings to chat") : rehearsal ? `Say it the way you'd text ${personName}` : self ? "Ask about yourself, or tell me something about you" : `What happened with ${personName}?`}
+            placeholder={!canChat ? "Add an AI key in Settings to chat" : self ? "Ask about yourself, or tell me something about you" : `What happened with ${personName}?`}
             disabled={!canChat}
             aria-label="Message"
             className="input h-auto min-h-11 flex-1 resize-none py-3"
@@ -338,44 +309,72 @@ function changedMemory(m: UIMessage) {
   });
 }
 
-function Message({ m, persona }: { m: UIMessage; /** Set in a rehearsal: replies are a simulation of this person. */ persona?: string }) {
-  const mine = m.role === "user";
-  const simulated = !!persona && !mine;
+const bubble = "w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed";
+
+function Typing() {
   return (
-    <div className={mine ? "flex justify-end" : "flex"}>
-      {/* A simulated reply never looks like the coach's: dashed amber outline and a label. */}
-      <div className={`max-w-[85%] space-y-2 rounded-2xl px-4 py-3 text-sm leading-relaxed ${mine ? "rounded-br-md bg-heart text-ink" : simulated ? "rounded-bl-md border border-dashed border-amber/60 bg-ink-2" : "rounded-bl-md bg-ink-3"}`}>
-        {simulated && <p className="text-[10px] uppercase tracking-wide text-amber">Simulated {persona.split(" ")[0]}</p>}
-        {m.parts.map((p, i) => {
-          if (p.type === "text")
-            return mine ? <p key={i} className="whitespace-pre-wrap">{p.text}</p> : (
-              // Replies are Markdown; raw HTML in them is shown as text, never run.
-              <div key={i} className="md">
-                <Markdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, title, children }) => <a href={href} title={title} target="_blank" rel="noreferrer">{children}</a> }}>{p.text}</Markdown>
-              </div>
-            );
-          if (p.type === "tool-remember" && p.state === "output-available") {
-            const out = p.output as { saved?: boolean; text?: string };
-            return out?.saved ? <p key={i} className="chip border-mint/40 text-mint">Saved to timeline: {out.text}</p> : null;
-          }
-          if (p.type === "tool-rememberMe" && p.state === "output-available") {
-            const out = p.output as { saved?: boolean; text?: string };
-            return out?.saved ? <p key={i} className="chip border-heart/40 text-heart">Saved to your profile: {out.text}</p> : null;
-          }
-          if (p.type === "tool-correct" && p.state === "output-available") {
-            const out = p.output as { updated?: boolean; retired?: string; saved?: string };
-            return out?.updated ? <p key={i} className="chip border-amber/40 text-amber">Memory corrected: {out.saved ?? `removed “${out.retired}”`}</p> : null;
-          }
-          if (p.type === "tool-recall" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Checking what I remember…</p>;
-          if (p.type === "tool-connect" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Following how things connect…</p>;
-          if (p.type === "tool-searchChat" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Looking through your chat…</p>;
-          if (p.type === "tool-quote" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Reading what was actually said…</p>;
-          if (p.type === "tool-search_history" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Looking through what we said before…</p>;
-          if (p.type === "tool-check_draft" && p.state !== "output-available") return <p key={i} className="text-xs text-dim">Checking the message…</p>;
-          return null;
-        })}
-        {!mine && !persona && m.parts.some((p) => p.type === "text") && <Why id={m.id} />}
-      </div>
+    <div role="status" className={`${bubble} flex gap-1 rounded-bl-md bg-ink-3 py-3.5`}>
+      <span className="sr-only">Typing…</span>
+      {[0, 150, 300].map((ms) => <span key={ms} aria-hidden className="size-1.5 animate-bounce rounded-full bg-muted" style={{ animationDelay: `${ms}ms` }} />)}
+    </div>
+  );
+}
+
+/** What this reply saved or corrected in memory, for the quiet "noted" under it. */
+const noted = (m: UIMessage) =>
+  m.parts.flatMap((p) => {
+    if (!("state" in p) || p.state !== "output-available") return [];
+    const out = p.output as { saved?: boolean | string; updated?: boolean; text?: string; retired?: string } | undefined;
+    if ((p.type === "tool-remember" || p.type === "tool-rememberMe") && out?.saved) return [out.text ?? ""];
+    if (p.type === "tool-correct" && out?.updated) return [typeof out.saved === "string" ? out.saved : `removed: ${out.retired}`];
+    return [];
+  });
+
+function Message({ m, live, onGrow }: { m: UIMessage; /** Arrived on this page: its texts appear one by one. */ live: boolean; onGrow: () => void }) {
+  const mine = m.role === "user";
+  // Replies stored before texts were split are Markdown: the same stripping makes them readable.
+  const texts = m.parts.flatMap((p) => (p.type !== "text" || !p.text ? [] : mine || draftOf(p.text) !== null ? [p.text] : toBubbles(p.text, false)));
+  const [shown, setShown] = useState(live && !mine ? 0 : Infinity);
+  const next = texts[shown];
+  useEffect(() => {
+    onGrow();
+    if (next === undefined) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const t = setTimeout(() => setShown((n) => n + 1), still ? 0 : Math.min(1_500, next.length * 25));
+    return () => clearTimeout(t);
+  }, [next, shown, onGrow]);
+  const details = useReplyDetails();
+  if (!texts.length) return null;
+
+  if (mine) return <div className="flex flex-col items-end gap-1.5">{texts.map((t, i) => <p key={i} className={`${bubble} rounded-br-md bg-heart text-ink`}>{t}</p>)}</div>;
+  const saved = noted(m);
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      {texts.slice(0, shown).map((t, i) => {
+        const draft = draftOf(t);
+        return draft === null ? <p key={i} className={`${bubble} rounded-bl-md bg-ink-3`}>{t}</p> : <Draft key={i} text={draft} />;
+      })}
+      {next !== undefined ? <Typing /> : (
+        <>
+          {saved.length > 0 && <p className="px-1 text-[11px] text-dim" title={saved.join("\n")}>noted</p>}
+          {details && <Why id={m.id} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A message for the user to send: in their own colour, with a way to take it. */
+function Draft({ text }: { text: string }) {
+  return (
+    <div className="flex w-full items-end gap-2">
+      <p className={`${bubble} rounded-br-md bg-heart text-ink`}><span className="sr-only">Message to send: </span>{text}</p>
+      <button
+        type="button" className="chip shrink-0 hover:border-heart/50 hover:text-paper"
+        onClick={() => navigator.clipboard.writeText(text).then(() => toast.success("Copied"), () => toast.error("Couldn't copy. Select the text instead."))}
+      >
+        Copy
+      </button>
     </div>
   );
 }
@@ -383,10 +382,10 @@ function Message({ m, persona }: { m: UIMessage; /** Set in a rehearsal: replies
 type Trace = {
   provider?: string; model?: string; steps?: number; focus?: string[]; edges?: number; memories?: number;
   findings?: { kind: string; isNew?: boolean }[]; tools?: { name: string; chars: number }[];
-  history?: { messages: number; summarised: boolean }; chars?: { context: number; budget: number };
+  notes?: string; mode?: string; history?: { messages: number; summarised: boolean }; chars?: { context: number; budget: number };
 };
 
-/** What this reply was built from: loaded when opened, so nothing extra travels with every message. */
+/** What this reply was built from (Settings, "Show reply details"): loaded when opened, so nothing extra travels with every message. */
 function Why({ id }: { id: string }) {
   const [open, setOpen] = useState(false);
   const [trace, setTrace] = useState<Trace | null | "loading">(null);
@@ -398,7 +397,7 @@ function Why({ id }: { id: string }) {
   };
   const t = trace && trace !== "loading" ? trace : null;
   return (
-    <div className="text-xs text-dim">
+    <div className="max-w-full px-1 text-xs text-dim">
       <button type="button" className="underline-offset-4 hover:text-paper hover:underline" aria-expanded={open} onClick={toggle}>why?</button>
       {open && (
         trace === "loading" ? <p className="mt-1">Loading…</p> : !t?.model ? <p className="mt-1">No details were kept for this reply.</p> : (
@@ -407,7 +406,8 @@ function Why({ id }: { id: string }) {
             <li>From memory: {t.memories ?? 0} memories, {t.edges ?? 0} links{t.findings?.length ? `, findings: ${t.findings.map((f) => `${f.kind.replace("_", " ")}${f.isNew ? " (new)" : ""}`).join(", ")}` : ""}</li>
             <li>Looked up: {t.tools?.length ? t.tools.map((x) => `${x.name.replace("_", " ")} (${x.chars} chars)`).join(", ") : "nothing more"}, in {t.steps} step{t.steps === 1 ? "" : "s"}</li>
             <li>Conversation: {t.history?.messages ?? 0} messages{t.history?.summarised ? " plus a summary of the earlier part" : ""}</li>
-            <li>{t.provider} {t.model}; context {t.chars?.context.toLocaleString()} of {t.chars?.budget.toLocaleString()} chars</li>
+            <li>{t.provider} {t.model}{t.chars ? `; context ${t.chars.context.toLocaleString()} of ${t.chars.budget.toLocaleString()} chars` : ""}</li>
+            {t.notes && <li className="whitespace-pre-wrap">Notes{t.mode ? ` (${t.mode})` : ""}: {t.notes}</li>}
           </ul>
         )
       )}

@@ -7,15 +7,13 @@ import { getActiveKey, getPerson } from "@/lib/data";
 import { Prisma } from "@/generated/prisma/client";
 import { isSignal, SIGNAL_LABEL, type SignalKey } from "@/lib/goals";
 
-/** Coach and rehearsal share one hourly cap: both count the user's messages. */
+/** Every coach conversation shares one hourly cap on the user's messages. */
 export const HOURLY_MESSAGE_LIMIT = 60;
 
 const newId = createIdGenerator({ prefix: "msg", size: 16 });
 
 const bodySchema = z.object({
   threadId: z.string().max(40).nullish(),
-  /** Start a debrief: the id of a rehearsal thread whose transcript this new coach conversation is about. */
-  debriefOf: z.string().max(40).nullish(),
   /** Start working on a read score ("Improve this"): one of the signal keys (lib/goals.ts). */
   improve: z.string().max(40).nullish(),
   message: z.object({
@@ -36,7 +34,7 @@ async function openGoal(personId: string, signal: SignalKey) {
   return db.scoreGoal.create({ data: { personId, signal, fromLevel: typeof level === "number" ? level : 0 } });
 }
 
-/** The user's messages this hour across every coach, rehearsal and "Coach me" thread. */
+/** The user's messages this hour across every coach and "Coach me" thread. */
 export async function overHourlyCap(userId: string) {
   const sent = await db.coachMessage.count({ where: { role: "user", thread: { OR: [{ person: { userId } }, { userId }] }, createdAt: { gt: new Date(Date.now() - 3600_000) } } });
   return sent >= HOURLY_MESSAGE_LIMIT;
@@ -52,20 +50,8 @@ export type StartedTurn = {
   message: { id: string; role: "user"; parts: { type: "text"; text: string }[] };
 };
 
-/**
- * Shared start of a coach or rehearsal turn: auth, the message, the hourly cap, the thread.
- * A thread is only continued in its own mode, so a rehearsal cannot be resumed as a coach thread.
- * A new debrief stores `debriefOfId` on the thread. Later turns read that column.
- */
-export async function beginTurn(
-  req: Request,
-  personId: string,
-  opts: {
-    mode: "coach" | "rehearsal";
-    /** Stop before a thread is created (rehearsal refuses when too little is known). */
-    gate?: (person: Person) => Promise<Response | null>;
-  },
-): Promise<Response | StartedTurn> {
+/** Start of a coach turn: auth, the message, the hourly cap, the thread. Only coach threads are continued. */
+export async function beginTurn(req: Request, personId: string): Promise<Response | StartedTurn> {
   const userId = await getUserId();
   if (!userId) return Response.json({ error: "Not signed in" }, { status: 401 });
   const person = await getPerson(userId, personId);
@@ -77,31 +63,21 @@ export async function beginTurn(
   const key = await getActiveKey(userId);
   if (!key) return Response.json({ error: "Add an AI key in Settings first" }, { status: 400 });
 
-  const blocked = await opts.gate?.(person);
-  if (blocked) return blocked;
-
   if (await overHourlyCap(userId)) return Response.json({ error: "You've sent a lot of messages this hour. Take a breath and try again soon." }, { status: 429 });
 
   const { threadId } = parsed.data;
-  // Only a rehearsal of this same person can be debriefed, and only as a new coach thread.
-  const requested = opts.mode === "coach" && !threadId ? parsed.data.debriefOf : null;
-  const practice = requested
-    ? await db.coachThread.findFirst({ where: { id: requested, personId: person.id, mode: "rehearsal", deletedAt: null }, select: { id: true, title: true } })
-    : null;
-
   // "Improve this": a new coach thread about one score, tied to the goal (an open one is reused).
-  const improve = opts.mode === "coach" && !threadId && !practice && isSignal(parsed.data.improve) ? parsed.data.improve : null;
+  const improve = !threadId && isSignal(parsed.data.improve) ? parsed.data.improve : null;
   const goal = improve ? await openGoal(person.id, improve) : null;
 
   const message = { ...parsed.data.message, id: newId() };
   const thread = threadId
-    ? await db.coachThread.findFirst({ where: { id: threadId, personId: person.id, deletedAt: null, mode: opts.mode } })
+    ? await db.coachThread.findFirst({ where: { id: threadId, personId: person.id, deletedAt: null, mode: "coach" } })
     : await db.coachThread.create({
         data: {
           personId: person.id,
-          mode: opts.mode,
-          title: practice ? `Debrief: ${practice.title}`.slice(0, 60) : improve ? `Improve: ${SIGNAL_LABEL[improve]}` : message.parts[0].text.slice(0, 60),
-          ...(practice ? { debriefOfId: practice.id } : {}),
+          mode: "coach",
+          title: improve ? `Improve: ${SIGNAL_LABEL[improve]}` : message.parts[0].text.slice(0, 60),
           ...(goal ? { goalId: goal.id } : {}),
         },
       });
