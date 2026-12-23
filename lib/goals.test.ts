@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { analysisSchema, modelPatchSchema, signalsSchema } from "./ai/schema";
-import { checkGoals, goalsForPrompt, isSignal, pickBaseline, signalAnchors, signalGrowth, SIGNAL_KEYS, SIGNAL_LABEL, type Goal } from "./goals";
+import { checkGoals, goalsForPrompt, isSignal, pickBaseline, pickReads, signalAnchors, signalGrowth, SIGNAL_KEYS, SIGNAL_LABEL, type Goal } from "./goals";
 
 const d = (s: string) => new Date(`${s}T12:00:00Z`);
 const lv = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([k, level]) => [k, { level, evidence: "" }]));
@@ -70,4 +70,11 @@ it("an improve thread tells the coach the score, its scale, where it stands and 
   expect(buildMemoryReadPrompt({ ...base, goals: goalsForPrompt([goal("warmth", 2, "2026-11-03")]) })).toContain("Scores the user is working on");
   expect(buildMemoryReadPrompt(base)).not.toContain("Scores the user is working on");
   expect(SYSTEM).toMatch(/signal's tip[\s\S]*real topic, plan or moment/);
+});
+
+it("the read shown and the one it is compared with come from the same list", () => {
+  const read = (id: string, day: string) => ({ id, createdAt: d(day) });
+  expect(pickReads([])).toEqual({});
+  expect(pickReads([read("a", "2026-11-15")])).toEqual({ latest: "a", baseline: undefined });
+  expect(pickReads([read("a", "2026-11-15"), read("b", "2026-11-01"), read("c", "2026-10-10"), read("d", "2026-09-01")])).toEqual({ latest: "a", baseline: "c" });
 });

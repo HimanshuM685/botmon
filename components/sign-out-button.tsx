@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { LogOut } from "lucide-react";
 import { toast } from "sonner";
 
 /**
@@ -22,7 +23,7 @@ export async function signOutAndReload({ serverSignedOut = false } = {}): Promis
   return true;
 }
 
-export function SignOutButton({ className = "text-sm text-muted hover:text-paper", children = "Sign out" }: { className?: string; children?: React.ReactNode }) {
+export function SignOutButton({ className = "row", children = <><LogOut className="size-4" />Sign out</> }: { className?: string; children?: React.ReactNode }) {
   const [pending, setPending] = useState(false);
   return (
     <button

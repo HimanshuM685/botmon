@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { listSavedModels, setKeyModel } from "@/app/actions";
 import type { ProviderId } from "@/lib/ai/models";
+import { Button } from "./ui/controls";
 
 /**
  * Change the model of a key that is already saved, without pasting the key again. The models come from the
@@ -22,7 +23,7 @@ export function KeyModel({ provider, model }: { provider: ProviderId; model: str
     setOpen(true);
     setValue(model);
     if (models) return;
-    setNote("Checking which models this key can use…");
+    setNote("Checking which models this key can use");
     const r = await listSavedModels(provider).catch(() => ({ error: "Couldn't list models. You can still type a model name." }) as { models?: string[]; error?: string });
     setModels(r.models ?? []);
     setNote(r.models ? `${r.models.length} models available with this key.` : r.error ?? "");
@@ -42,22 +43,22 @@ export function KeyModel({ provider, model }: { provider: ProviderId; model: str
   }
 
   if (!open)
-    return <button type="button" className="btn-ghost h-9 px-4" onClick={start}>Change model</button>;
+    return <button type="button" className="btn-ghost" onClick={start}>Change model</button>;
 
   return (
     <form onSubmit={save} className="flex w-full flex-wrap items-center gap-2">
       <label className="sr-only" htmlFor={`model-${provider}`}>Model</label>
       <input
-        id={`model-${provider}`} className="input h-9 min-w-0 flex-1 font-mono text-sm" list={`saved-models-${provider}`} autoFocus
+        id={`model-${provider}`} className="input min-w-0 flex-1" list={`saved-models-${provider}`} autoFocus
         value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" spellCheck={false} required
         onFocus={(e) => e.currentTarget.select()}
       />
       <datalist id={`saved-models-${provider}`}>
         {(models ?? []).map((m) => <option key={m} value={m} />)}
       </datalist>
-      <button className="btn-primary h-9 px-4" disabled={saving}>{saving ? "Checking…" : "Save"}</button>
-      <button type="button" className="btn-ghost h-9 px-4" onClick={() => setOpen(false)} disabled={saving}>Cancel</button>
-      {note && <p className="w-full text-xs text-dim" aria-live="polite">{note}</p>}
+      <Button pending={saving}>Save</Button>
+      <button type="button" className="btn-ghost" onClick={() => setOpen(false)} disabled={saving}>Cancel</button>
+      {note && <p className="w-full text-[13px] text-dim" aria-live="polite">{note}</p>}
     </form>
   );
 }

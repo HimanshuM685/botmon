@@ -64,6 +64,11 @@ model User {
   people          Person[]
   /// Every sender name the user picked as "me" in an upload; the uploader preselects from these
   selfNames       String[]  @default([])
+  /// Agreed to help train botmon's models (lib/training/consent.ts); null: no, or switched off again
+  trainingConsentAt  DateTime?
+  /// When they last answered, yes or no, and the version of the terms they answered
+  trainingAnsweredAt DateTime?
+  trainingVersion    Int?
   self            SelfProfile?
   traits          SelfTrait[]
   selfThreads     CoachThread[]
@@ -272,8 +277,9 @@ model PersonFact {
 
 /// One sitting of a chat (lib/memory/episodes.ts): messages with no gap over 30 minutes, capped in size. Every message
 /// is in exactly one, so nothing said is ever out of reach. `cipher` is the messages, encrypted; `terms` are keyed
-/// hashes of its words (a blind keyword index: searchable, not readable); `embedding` is its meaning as a vector, from
-/// the user's key when it can embed. `detailsAt`: the detail pass has read it.
+/// hashes of its words (a blind keyword index: searchable, not readable); `meaning` is its meaning as a vector, from
+/// botmon's own embedding server (lib/ai/embed.ts). `embedding` is the older one, from the user's key when it can embed:
+/// still searched where it covers more of a chat. `detailsAt`: the detail pass has read it.
 model ChatEpisode {
   id         String     @id @default(cuid())
   chatId     String
@@ -285,6 +291,8 @@ model ChatEpisode {
   terms      Int[]
   embedding  Unsupported("vector")?
   embedModel String?
+  meaning      Unsupported("halfvec(512)")?
+  meaningModel String?
   detailsAt  DateTime?
   createdAt  DateTime   @default(now())
   chat       ChatUpload @relation(fields: [chatId], references: [id], onDelete: Cascade)

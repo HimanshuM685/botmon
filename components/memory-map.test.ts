@@ -22,9 +22,9 @@ it("typed edges sit on their topic's spoke, coloured by tone; findings flag the 
   const along = (m: { x: number; y: number }) => Math.hypot(m.x - 360, m.y - 230) / Math.hypot(cheese.x - 360, cheese.y - 230);
   expect(marks.map((m) => Math.round(along(m) * 100))).toEqual([42, 55, 68]); // strung out between the person and the topic
   expect([...flags.keys()]).toEqual(["cheese"]);
-  expect(edgeColor(edges[1])).toBe("var(--mint)"); // warm tone wins over the link's own colour
-  expect(edgeColor(edges[0])).toBe("var(--amber)");
-  expect(edgeColor(edge("x", "them", "milk", "AVOIDS"))).toBe("var(--heart)");
-  expect(edgeColor(edge("x", "them", "cheese", "DID_FOR", "sarcastic"))).toBe("var(--amber)");
+  expect(edgeColor(edges[1])).toBe("var(--good)"); // warm tone wins over the link's own colour
+  expect(edgeColor(edges[0])).toBe("var(--warn)");
+  expect(edgeColor(edge("x", "them", "milk", "AVOIDS"))).toBe("var(--accent)");
+  expect(edgeColor(edge("x", "them", "cheese", "DID_FOR", "sarcastic"))).toBe("var(--warn)");
   expect(layout([f("a", ["riya"])])).toMatchObject({ marks: [], flags: new Map() }); // older callers: nothing extra
 });

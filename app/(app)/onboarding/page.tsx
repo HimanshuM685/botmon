@@ -1,21 +1,18 @@
+import { requireUser } from "@/lib/auth/server";
 import { KeyForm } from "@/components/key-form";
 
-export const metadata = { title: "Connect AI" };
+export const metadata = { title: "Connect your AI" };
 
-export default function Onboarding() {
+export default async function Onboarding() {
+  await requireUser();
   return (
-    <div className="mx-auto max-w-xl">
-      <p className="chip mb-5">Step 1 of 2</p>
-      <h1 className="display text-4xl">Connect an AI.</h1>
-      <p className="mt-3 leading-relaxed text-muted">
-        botmon runs on your own AI key, so you stay in control of cost and data. The fastest option is a <strong className="text-paper">free Gemini key</strong>: open Google AI Studio, click <em>Create API key</em>, paste it here.
+    <div className="arrive mx-auto w-full max-w-xl">
+      <h1 className="title">Connect your AI</h1>
+      <p className="mt-2 text-muted">
+        botmon runs on your own AI key, so you stay in control of cost and data. The fastest way is a free Gemini key: open Google AI Studio, click Create API key, and paste it here.
       </p>
-      <p className="mt-3 text-sm text-dim">
-        A Google AI Pro / Gemini app subscription can&apos;t be used by other apps. Google only allows API keys for that.
-      </p>
-      <div className="card mt-8 p-6 sm:p-8">
-        <KeyForm next="/dashboard" />
-      </div>
+      <div className="card mt-6 p-5 sm:p-6"><KeyForm next="/dashboard" /></div>
+      <p className="mt-4 text-[13px] text-dim">A Google AI Pro or Gemini app subscription can&apos;t be used by other apps. Google only allows API keys for that.</p>
     </div>
   );
 }

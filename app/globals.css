@@ -1,58 +1,128 @@
 @import "tailwindcss";
 
+/* One value per role, light first. The theme follows the device unless one is picked in Settings (data-theme). */
 :root {
-  --ink: #0e0c12;
-  --ink-2: #16131c;
-  --ink-3: #201b28;
-  --line: #2c2535;
-  --paper: #f3ece4;
-  --muted: #a49aad;
-  --dim: #6f6679;
-  --heart: #ff5a6e;
-  --heart-2: #ff8a5c;
-  --mint: #6fe3b4;
-  --amber: #ffc56b;
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #121212);
+  --side: light-dark(#f7f7f7, #0c0c0c);
+  --surface: light-dark(#ffffff, #191919);
+  --fill: light-dark(#f0f0f0, #262626);
+  --line: light-dark(#e6e6e6, #2a2a2a);
+  --control: light-dark(#d2d2d2, #414141);
+  --fg: light-dark(#141414, #f2f2f2);
+  --muted: light-dark(#555555, #b4b4b4);
+  --dim: light-dark(#676767, #979797);
+  --accent: light-dark(#d12a45, #ff6478);
+  --accent-press: light-dark(#b3203a, #ff7d8e);
+  --on-accent: light-dark(#ffffff, #22060b);
+  --good: light-dark(#1f7349, #62cf9c);
+  --warn: light-dark(#8a5300, #eeb355);
+  --danger: light-dark(#b3261e, #ff8a7a);
+
+  /* Height of every button, field and row action: compact with a mouse, thumb-sized on touch. */
+  --ctl: 36px;
 }
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+@media (pointer: coarse) { :root { --ctl: 44px; } }
 
 @theme inline {
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
+  --color-bg: var(--bg);
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-fill: var(--fill);
   --color-line: var(--line);
-  --color-paper: var(--paper);
+  --color-control: var(--control);
+  --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-dim: var(--dim);
-  --color-heart: var(--heart);
-  --color-heart-2: var(--heart-2);
-  --color-mint: var(--mint);
-  --color-amber: var(--amber);
+  --color-accent: var(--accent);
+  --color-accent-press: var(--accent-press);
+  --color-on-accent: var(--on-accent);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
   --font-sans: var(--font-geist-sans);
-  --font-display: var(--font-fraunces);
+  --spacing-ctl: var(--ctl);
 }
 
-html { color-scheme: dark; }
-body { background: var(--ink); color: var(--paper); }
-::selection { background: var(--heart); color: var(--ink); }
+@layer base {
+  body { background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.5; -webkit-tap-highlight-color: transparent; }
+  ::selection { background: var(--accent); color: var(--on-accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button, summary, label[for], select, [role="button"] { cursor: pointer; }
+  button, a, summary { touch-action: manipulation; }
+  html:has(dialog[open]) { overflow: hidden; }
+}
 
 @utility btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 h-11 text-sm font-medium transition
-      disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-heart;
-  }
-@utility btn-primary { @apply btn bg-heart text-ink hover:bg-heart-2 active:scale-[.98]; }
-@utility btn-ghost { @apply btn border border-line text-paper hover:bg-ink-3; }
-@utility btn-danger { @apply btn border border-heart/40 text-heart hover:bg-heart/10; }
+  @apply inline-flex h-ctl shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-3.5 text-sm font-medium
+    transition-[background-color,border-color,color,scale] duration-100 active:scale-[.97] disabled:pointer-events-none disabled:opacity-60;
+}
+@utility btn-primary { @apply btn bg-accent text-on-accent hover:bg-accent-press; }
+@utility btn-ghost { @apply btn border border-control bg-surface text-fg hover:bg-fill; }
+@utility btn-danger { @apply btn border border-control bg-surface text-danger hover:border-danger hover:bg-danger/10; }
+/* Square button holding one icon. */
+@utility btn-icon { @apply btn w-ctl px-0 text-muted hover:bg-fill hover:text-fg aria-expanded:bg-fill aria-expanded:text-fg; }
+/* A line in a menu or a sidebar. */
+@utility row {
+  @apply flex min-h-ctl w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-muted
+    transition-[background-color,color,scale] duration-100 hover:bg-fill hover:text-fg active:scale-[.985] disabled:pointer-events-none disabled:opacity-60;
+}
+@utility link { @apply font-medium text-fg underline decoration-control underline-offset-4 transition-colors hover:decoration-fg; }
 @utility input {
-    @apply w-full rounded-xl border border-line bg-ink-2 px-4 h-11 text-sm text-paper placeholder:text-dim
-      focus:outline-none focus:border-heart/70 focus:ring-2 focus:ring-heart/20 transition;
-  }
-@utility label { @apply mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted; }
-@utility card { @apply rounded-3xl border border-line bg-ink-2; }
-@utility chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1 text-xs text-muted; }
-@utility display { font-family: var(--font-fraunces); font-optical-sizing: auto; letter-spacing: -0.02em; }
+  /* 16px on touch screens: anything smaller makes iOS zoom the page on focus. */
+  @apply h-ctl w-full rounded-lg border border-control bg-surface px-3 text-sm text-fg transition-[border-color,box-shadow] duration-100
+    placeholder:text-dim hover:border-dim focus:border-fg focus:outline-none focus:ring-3 focus:ring-fg/10 disabled:opacity-60 pointer-coarse:text-base;
+}
+@utility select {
+  @apply input appearance-none bg-no-repeat pr-8;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23858585' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-position: right 10px center;
+}
+@utility label { @apply mb-1.5 block text-[13px] font-medium text-fg; }
+@utility card { @apply rounded-xl border border-line bg-surface; }
+@utility chip { @apply inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-fill px-2 text-xs font-medium text-muted; }
+@utility title { @apply text-2xl font-semibold tracking-tight text-balance; }
+@utility bubble { @apply w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-relaxed; }
+@utility bubble-me { @apply bubble rounded-br-md bg-accent text-on-accent; }
+@utility bubble-them { @apply bubble rounded-bl-md bg-fill; }
+@utility skel { @apply animate-pulse rounded-md bg-fill; }
+@utility switch {
+  @apply relative h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-control transition-colors duration-150 checked:bg-good
+    before:absolute before:left-0.5 before:top-0.5 before:size-4 before:rounded-full before:bg-white before:transition-transform before:duration-150 checked:before:translate-x-4;
+}
+@utility check { @apply size-4 shrink-0 cursor-pointer accent-(--accent); }
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+/* Page content arriving over its skeleton. */
+@utility arrive { animation: arrive .16s ease-out; }
+@keyframes arrive { from { opacity: 0; } }
+
+/* What floats (menus, dialogs) is the only thing with a shadow, and it opens in place. */
+@utility float { @apply border border-line bg-surface text-fg; box-shadow: 0 8px 30px rgb(0 0 0 / .14), 0 1px 3px rgb(0 0 0 / .08); }
+[popover].menu, dialog.modal {
+  transition: opacity .12s ease-out, scale .12s ease-out;
+  @starting-style { opacity: 0; scale: .97; }
+}
+dialog::backdrop { background: rgb(0 0 0 / .45); transition: background .12s; @starting-style { background: transparent; } }
+
+/* A side column on wide screens that is a slide-in drawer on small ones: one element, native popover, no script. */
+@media (width < 64rem) {
+  [popover].drawer {
+    position: fixed; inset: 0 auto 0 0; margin: 0; height: 100dvh; max-height: none; width: min(84vw, 300px); padding: 12px;
+    border: 0; border-right: 1px solid var(--line); color: var(--fg); background: var(--side); overscroll-behavior: contain; overflow-y: auto;
+    translate: -100% 0; transition: translate .2s cubic-bezier(.2, .8, .2, 1), display .2s allow-discrete, overlay .2s allow-discrete;
+    &:popover-open { display: flex; translate: 0 0; @starting-style { translate: -100% 0; } }
+    &::backdrop { background: rgb(0 0 0 / .45); }
+  }
+}
+@media (width >= 64rem) {
+  /* Layered, so utilities on the element decide where the column sits. */
+  @layer components {
+    [popover].drawer { position: static; inset: auto; display: flex; width: auto; height: auto; color: inherit; background: transparent; overflow-y: auto; }
+  }
 }
 
-@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.rise { animation: rise .5s cubic-bezier(.2,.7,.2,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }
+}

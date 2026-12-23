@@ -4,6 +4,7 @@ import { db } from "../db";
 import { decrypt, encrypt } from "../crypto";
 import { embed } from "../graph/vectors";
 import { budgetFor, embedModelFor, CHEAP_MODEL, type ProviderId } from "../ai/models";
+import { embedMeaning, MEANING_BATCH, MEANING_MODEL, meaningOn } from "../ai/embed";
 import { getModel } from "../ai/provider";
 import { seedFor } from "../ai/stream";
 import { buildDetailPrompt, type RelationId } from "../ai/prompt";
@@ -19,7 +20,8 @@ import { splitEpisodes, termsOf, type EpisodeRange } from "./split";
  * off, run as steps of the background read (lib/read/job.ts) before its chapters:
  * - sync: the chat's sittings match its messages (new ones added, changed ones rebuilt), with their word hashes;
  * - details: each sitting is read once by the detail pass, so every small thing said lands on the timeline;
- * - embed: each sitting gets a meaning vector, where the user's key can embed.
+ * - embed: each sitting gets a meaning vector, from botmon's own server (lib/ai/embed.ts) or, without one, the user's key
+ *   where it can embed.
  */
 
 type Key = { provider: ProviderId; apiKey: string; model: string; budget?: number };
@@ -47,13 +49,19 @@ const EMBED_CALLS = 8;
  */
 export const EMBED_DIMS = 256;
 
+/** The model sittings are embedded with now: the server's when there is one, else the key's. Null: none can. */
+const embedsWith = (key: { provider: ProviderId } | null) => (meaningOn() ? MEANING_MODEL : key && embedModelFor(key.provider));
+/** The chat's sittings without a vector of that model. */
+const unembedded = (chatId: string, model: string) =>
+  meaningOn() ? { chatId, OR: [{ meaningModel: null }, { meaningModel: { not: model } }] } : { chatId, OR: [{ embedModel: null }, { embedModel: { not: model } }] };
+
 /** Where the chat's sittings stand: what is left of each kind of work. */
-export async function memoryWork(chatId: string, key: { provider: ProviderId }) {
-  const model = embedModelFor(key.provider);
+export async function memoryWork(chatId: string, key: { provider: ProviderId } | null) {
+  const model = embedsWith(key);
   const [total, detailsLeft, embedLeft] = await Promise.all([
     db.chatEpisode.count({ where: { chatId } }),
     db.chatEpisode.count({ where: { chatId, detailsAt: null } }),
-    model ? db.chatEpisode.count({ where: { chatId, OR: [{ embedModel: null }, { embedModel: { not: model } }] } }) : 0,
+    model ? db.chatEpisode.count({ where: unembedded(chatId, model) }) : 0,
   ]);
   return { total, detailsLeft, embedLeft };
 }
@@ -208,28 +216,35 @@ async function saveDetails(person: Person, chat: Chat, key: Key, facts: Known[],
 const literal = (v: number[]) => `[${v.join(",")}]`;
 
 /**
- * Meaning vectors for the next sittings without one of this key's model. Nothing to do for keys that can't embed.
+ * Meaning vectors for the next sittings without one: from the server (no key needed), or without a server from the
+ * user's key. Nothing to do when neither can. Returns how many were embedded.
  * `deadline` (epoch ms): no group starts after it, and a call still running then is cut off.
  */
-export async function embedEpisodes(chatId: string, key: Key, deadline?: number) {
-  const model = embedModelFor(key.provider);
+export async function embedEpisodes(chatId: string, key: { provider: ProviderId; apiKey: string } | null, deadline?: number) {
+  const model = embedsWith(key);
   if (!model) return 0;
+  const batch = meaningOn() ? MEANING_BATCH : embedBatch(key!.provider);
   const rows = await db.chatEpisode.findMany({
-    where: { chatId, OR: [{ embedModel: null }, { embedModel: { not: model } }] },
-    orderBy: { fromTs: "asc" }, take: embedBatch(key.provider) * EMBED_CALLS, select: { id: true, cipher: true },
+    where: unembedded(chatId, model),
+    orderBy: { fromTs: "asc" }, take: batch * EMBED_CALLS, select: { id: true, cipher: true },
   });
   let done = 0;
-  for (let i = 0; i < rows.length; i += embedBatch(key.provider)) {
+  for (let i = 0; i < rows.length; i += batch) {
     if (deadline && Date.now() > deadline) break;
-    const group = rows.slice(i, i + embedBatch(key.provider));
+    const group = rows.slice(i, i + batch);
     const signal = deadline ? AbortSignal.timeout(Math.max(1, deadline - Date.now())) : undefined;
-    const vectors = await embed(key, group.map((r) => episodeLines(r.cipher).map((m) => `${m.sender}: ${m.text}`).join("\n").slice(0, 6_000)), { dims: EMBED_DIMS, strict: true, signal });
+    const texts = group.map((r) => episodeLines(r.cipher).map((m) => `${m.sender}: ${m.text}`).join("\n").slice(0, 6_000));
+    const vectors = meaningOn() ? await embedMeaning(texts, { strict: true, signal }) : await embed(key!, texts, { dims: EMBED_DIMS, strict: true, signal });
     // One vector per sitting, or none saved: a short answer would leave sittings marked embedded with no vector.
     if (!vectors || vectors.length !== group.length) throw new Error("Embedding failed");
     // One statement: a transaction of ~100 updates outlasts the transaction timeout on a far-away database.
-    await db.$executeRaw`UPDATE "ChatEpisode" AS e SET "embedding" = v.vec::vector, "embedModel" = ${model}
-      FROM unnest(${group.map((r) => r.id)}::text[], ${vectors.map(literal)}::text[]) AS v(id, vec)
-      WHERE e."id" = v.id`;
+    const ids = group.map((r) => r.id), vecs = vectors.map(literal);
+    if (meaningOn())
+      await db.$executeRaw`UPDATE "ChatEpisode" AS e SET "meaning" = v.vec::halfvec(512), "meaningModel" = ${model}
+        FROM unnest(${ids}::text[], ${vecs}::text[]) AS v(id, vec) WHERE e."id" = v.id`;
+    else
+      await db.$executeRaw`UPDATE "ChatEpisode" AS e SET "embedding" = v.vec::vector, "embedModel" = ${model}
+        FROM unnest(${ids}::text[], ${vecs}::text[]) AS v(id, vec) WHERE e."id" = v.id`;
     done += group.length;
   }
   return done;

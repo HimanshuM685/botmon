@@ -2,6 +2,7 @@ import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "../db";
 import { embed } from "../graph/vectors";
+import { embedMeaning, MEANING_MODEL, meaningOn } from "../ai/embed";
 import { embedModelFor, type ProviderId } from "../ai/models";
 import { chatLine } from "../chat-lines";
 import { alive } from "../trash";
@@ -11,7 +12,7 @@ import { askedWords, fuse, queryTerms, wordsOf } from "./split";
 /**
  * Total recall, asked: everything remembered about something, however long ago or casually it was said. Three
  * searches at once, fused by rank (lib/memory/split.ts fuse):
- * - by meaning over every sitting of the chat (finds "wonton" for "what food does she like"), where the key embeds;
+ * - by meaning over every sitting of the chat (finds "wonton" for "what food does she like"), once they are embedded;
  * - by words over every sitting (blind keyword index), for exact names, places and things;
  * - the memories on the timeline that mention it, strongest (said most often) first.
  */
@@ -20,6 +21,9 @@ type Key = { provider: ProviderId; apiKey: string };
 
 const SITTINGS = 6;
 const FACTS = 12;
+
+/** The coach is waiting: past this long the embedding server is skipped and words alone are searched. */
+const QUERY_MS = 2_000;
 
 const literal = (v: number[]) => `[${v.join(",")}]`;
 
@@ -34,9 +38,23 @@ async function byWords(chatId: string, query: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-async function byMeaning(chatId: string, query: string, key: Key): Promise<string[]> {
-  const model = embedModelFor(key.provider);
-  if (!model) return [];
+async function byMeaning(chatId: string, query: string, key: Key | null): Promise<string[]> {
+  const model = key && embedModelFor(key.provider);
+  if (meaningOn()) {
+    // While a chat's older vectors (from the user's key) still cover more of it than the server's, they are searched.
+    const [n] = await db.$queryRaw<{ now: number; before: number }[]>`
+      SELECT count(*) FILTER (WHERE "meaningModel" = ${MEANING_MODEL})::int AS "now", count(*) FILTER (WHERE "embedModel" = ${model})::int AS "before"
+      FROM "ChatEpisode" WHERE "chatId" = ${chatId}`;
+    if (n.now && n.now >= n.before) {
+      const [v] = (await embedMeaning([query], { query: true, signal: AbortSignal.timeout(QUERY_MS) })) ?? [];
+      if (!v) return [];
+      const rows = await db.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ChatEpisode" WHERE "chatId" = ${chatId} AND "meaningModel" = ${MEANING_MODEL} AND "meaning" IS NOT NULL
+        ORDER BY "meaning" <=> ${literal(v)}::halfvec(512) LIMIT 20`;
+      return rows.map((r) => r.id);
+    }
+  }
+  if (!key || !model) return [];
   const [v] = (await embed(key, [query], { dims: EMBED_DIMS })) ?? [];
   if (!v) return [];
   // Exact cosine over one chat's sittings (~20k at most): no index needed, nothing approximate.
@@ -77,7 +95,7 @@ export async function recallMemory(personId: string, query: string, key: Key | n
   const [facts, byWord, meaning] = await Promise.all([
     memories(personId, asked),
     chat ? byWords(chat.id, asked) : [],
-    chat && key ? byMeaning(chat.id, query, key).catch(() => []) : [],
+    chat ? byMeaning(chat.id, query, key).catch(() => []) : [],
   ]);
   const top = fuse([meaning, byWord]).slice(0, SITTINGS).map((x) => x.id);
   const rows = top.length ? await db.chatEpisode.findMany({ where: { id: { in: top } }, select: { id: true, cipher: true } }) : [];

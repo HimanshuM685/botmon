@@ -14,12 +14,12 @@ export type MapFinding = { kind: string; text: string; edgeIds: string[] };
 
 const W = 720, H = 460, CX = W / 2, CY = H / 2;
 const MAX_HUBS = 12;
-const FILL: Record<string, string> = { EVENT: "var(--heart)", FACT: "var(--paper)", PREFERENCE: "var(--mint)", DATE: "var(--amber)" };
+const FILL: Record<string, string> = { EVENT: "var(--accent)", FACT: "var(--fg)", PREFERENCE: "var(--good)", DATE: "var(--warn)" };
 
 /** What a link says about how they stand towards the thing: liking, aversion, something done, or neutral. */
-const REL_COLOR: Record<string, string> = { LIKES: "var(--mint)", WANTS: "var(--mint)", DISLIKES: "var(--amber)", AVOIDS: "var(--heart)", FEARS: "var(--heart)", DID_FOR: "var(--paper)" };
+const REL_COLOR: Record<string, string> = { LIKES: "var(--good)", WANTS: "var(--good)", DISLIKES: "var(--warn)", AVOIDS: "var(--accent)", FEARS: "var(--accent)", DID_FOR: "var(--fg)" };
 /** How it was said, when the chat line is known: warm tones green, guarded ones amber. Overrides the link's own colour. */
-const TONE_COLOR: Record<string, string> = { warm: "var(--mint)", sincere: "var(--mint)", playful: "var(--paper)", teasing: "var(--paper)", reluctant: "var(--amber)", sarcastic: "var(--amber)", cold: "var(--amber)", annoyed: "var(--amber)" };
+const TONE_COLOR: Record<string, string> = { warm: "var(--good)", sincere: "var(--good)", playful: "var(--fg)", teasing: "var(--fg)", reluctant: "var(--warn)", sarcastic: "var(--warn)", cold: "var(--warn)", annoyed: "var(--warn)" };
 export const edgeColor = (e: { rel: string; tone: string | null }) => (e.tone && TONE_COLOR[e.tone]) || REL_COLOR[e.rel] || "var(--muted)";
 const MAX_MARKS = 4;
 
@@ -72,6 +72,11 @@ export function layout(facts: MapFact[], edges: MapEdge[] = [], findings: MapFin
   return { hubs, nodes, loose: loose.length, marks, flags };
 }
 
+/** Memories fan outwards from a topic, so on the slanted spokes its label grows inwards, clear of their dots. */
+const side = (a: number) => (Math.min(Math.abs(Math.sin(a)), Math.abs(Math.cos(a))) < 0.3 ? 0 : Math.sign(Math.cos(a)));
+
+const center = (el: HTMLDivElement | null) => { if (el) el.scrollLeft = (el.scrollWidth - el.clientWidth) / 2; };
+
 export function MemoryMap({ name, facts, links, relations = [], edges = [], findings = [], loadQuote, selected, onSelect }: {
   name: string; facts: MapFact[]; links: MapLink[]; relations?: MapRelation[]; edges?: MapEdge[]; findings?: MapFinding[]; selected: string | null; onSelect: (entity: string | null) => void;
   /** Fetches the chat line behind an edge (a server action; passed in so this file stays free of server imports). */
@@ -91,87 +96,90 @@ export function MemoryMap({ name, facts, links, relations = [], edges = [], find
   };
   const who = (k: string) => (k === "them" ? name.split(" ")[0] : k === "me" ? "You" : k);
   if (!hubs.length)
-    return <p className="card p-8 text-center text-sm text-muted">No connections yet. They appear as reads and the coach tag what each memory is about, or add an &ldquo;About&rdquo; tag yourself.</p>;
+    return <p className="card px-5 py-12 text-center text-muted">No connections yet. They appear as reads and the coach tag what each memory is about, or add an &ldquo;About&rdquo; tag yourself.</p>;
   const hub = new Map(hubs.map((h) => [h.name, h]));
   const pos = new Map(nodes.map((n) => [n.fact.id, n]));
   const dim = (entities: string[]) => (selected && !entities.includes(selected) ? 0.2 : 1);
 
   return (
     <div className="card overflow-hidden p-2">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Map of what is known about ${name}: ${hubs.length} topics, ${nodes.length} connected memories`}>
-        {hubs.map((h) => <line key={h.name} x1={CX} y1={CY} x2={h.x} y2={h.y} stroke="var(--line)" opacity={dim([h.name])} />)}
-        {nodes.map((n) => (
-          <g key={n.fact.id} opacity={dim(n.fact.entities)}>
-            <line x1={hub.get(n.home)!.x} y1={hub.get(n.home)!.y} x2={n.x} y2={n.y} stroke="var(--line)" />
-            {/* A memory about two topics ties their hubs together. */}
-            {n.also.map((e) => <line key={e} x1={n.x} y1={n.y} x2={hub.get(e)!.x} y2={hub.get(e)!.y} stroke="var(--heart)" strokeOpacity={0.35} strokeDasharray="3 4" />)}
-          </g>
-        ))}
-        {/* Topics that belong together in the graph (cheese IS_A milk product). */}
-        {relations.map((r, i) => {
-          const a = hub.get(r.from), b = hub.get(r.to);
-          return a && b ? <line key={`r${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--mint)" strokeOpacity={0.6} strokeWidth={1.5} opacity={dim([r.from, r.to])}><title>{`${r.from} ${r.rel} ${r.to}`}</title></line> : null;
-        })}
-        {links.map((l, i) => {
-          const a = pos.get(l.fromId), b = pos.get(l.toId);
-          return a && b ? <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--amber)" strokeOpacity={0.7}><title>{l.kind}</title></line> : null;
-        })}
-        {nodes.map((n) => (
-          <circle key={n.fact.id} cx={n.x} cy={n.y} r={5} fill={FILL[n.fact.kind] ?? "var(--paper)"} opacity={dim(n.fact.entities)}
-            // A ring shows how it landed for them: mint good, amber bad.
-            stroke={n.fact.valence ? (n.fact.valence > 0 ? "var(--mint)" : "var(--amber)") : undefined} strokeWidth={2} paintOrder="stroke">
-            <title>{n.fact.feeling ? `${n.fact.text} (felt ${n.fact.feeling})` : n.fact.text}</title>
-          </circle>
-        ))}
-        {/* Typed links from the person to a topic: coloured by what they say and how it was said; ringed when a chat line is stored. */}
-        {marks.map((m) => (
-          <g key={m.edge.id} role="button" tabIndex={0} className="cursor-pointer outline-none" opacity={dim([m.hub])}
-            aria-label={`${who(m.edge.from)} ${m.edge.rel} ${who(m.edge.to)}${m.edge.quoted ? ", show what was said" : ""}`} aria-pressed={open?.id === m.edge.id}
-            onClick={() => show(m.edge)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), show(m.edge))}>
-            <circle cx={m.x} cy={m.y} r={open?.id === m.edge.id ? 6 : 4.5} fill={edgeColor(m.edge)} stroke={m.edge.quoted ? "var(--paper)" : "var(--ink)"} strokeWidth={1.5} />
-            <title>{`${who(m.edge.from)} ${m.edge.rel}${m.edge.label ? ` (${m.edge.label})` : ""} ${who(m.edge.to)}${m.edge.tone ? `, said ${m.edge.tone}` : ""}${m.edge.at ? `, ${m.edge.at}` : ""}`}</title>
-          </g>
-        ))}
-        <circle cx={CX} cy={CY} r={30} fill="var(--heart)" />
-        <text x={CX} y={CY + 4} textAnchor="middle" fontSize={12} fontWeight={600} fill="var(--ink)">{name.split(" ")[0].slice(0, 9)}</text>
-        {hubs.map((h) => (
-          <g
-            key={h.name} role="button" tabIndex={0} aria-pressed={selected === h.name} aria-label={`${h.name}, ${h.n} memories`} className="cursor-pointer outline-none"
-            opacity={dim([h.name])}
-            onClick={() => onSelect(selected === h.name ? null : h.name)}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect(selected === h.name ? null : h.name))}
-          >
-            <circle cx={h.x} cy={h.y} r={10 + Math.min(8, h.n * 2)} fill="var(--ink-3)" stroke={selected === h.name ? "var(--heart)" : "var(--line)"} strokeWidth={selected === h.name ? 2 : 1} />
-            <text x={h.x} y={h.y + 3.5} textAnchor="middle" fontSize={10} fill="var(--paper)">{h.n}</text>
-            {flags.has(h.name) && (
-              <g>
-                <circle cx={h.x + 12} cy={h.y - 12} r={7} fill="var(--amber)" />
-                <text x={h.x + 12} y={h.y - 8.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--ink)">!</text>
-                <title>{flags.get(h.name)!.map((f) => f.text).join("\n\n")}</title>
-              </g>
-            )}
-            <text x={h.x + Math.cos(h.a) * 4} y={h.y + (Math.sin(h.a) < -0.3 ? -24 : 34)} textAnchor="middle" fontSize={11} fill="var(--muted)">{h.name}</text>
-          </g>
-        ))}
-      </svg>
+      {/* Shrunk to a phone the labels are unreadable, so there it keeps its size and pans, starting at the person in the middle. */}
+      <div ref={center} className="overflow-x-auto overscroll-x-contain">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[680px]" role="img" aria-label={`Map of what is known about ${name}: ${hubs.length} topics, ${nodes.length} connected memories`}>
+          {hubs.map((h) => <line key={h.name} x1={CX} y1={CY} x2={h.x} y2={h.y} stroke="var(--control)" opacity={dim([h.name])} />)}
+          {nodes.map((n) => (
+            <g key={n.fact.id} opacity={dim(n.fact.entities)}>
+              <line x1={hub.get(n.home)!.x} y1={hub.get(n.home)!.y} x2={n.x} y2={n.y} stroke="var(--control)" />
+              {/* A memory about two topics ties their hubs together. */}
+              {n.also.map((e) => <line key={e} x1={n.x} y1={n.y} x2={hub.get(e)!.x} y2={hub.get(e)!.y} stroke="var(--accent)" strokeOpacity={0.35} strokeDasharray="3 4" />)}
+            </g>
+          ))}
+          {/* Topics that belong together in the graph (cheese IS_A milk product). */}
+          {relations.map((r, i) => {
+            const a = hub.get(r.from), b = hub.get(r.to);
+            return a && b ? <line key={`r${i}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--good)" strokeOpacity={0.6} strokeWidth={1.5} opacity={dim([r.from, r.to])}><title>{`${r.from} ${r.rel} ${r.to}`}</title></line> : null;
+          })}
+          {links.map((l, i) => {
+            const a = pos.get(l.fromId), b = pos.get(l.toId);
+            return a && b ? <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="var(--warn)" strokeOpacity={0.7}><title>{l.kind}</title></line> : null;
+          })}
+          {nodes.map((n) => (
+            <circle key={n.fact.id} cx={n.x} cy={n.y} r={5} fill={FILL[n.fact.kind] ?? "var(--fg)"} opacity={dim(n.fact.entities)}
+              // A ring shows how it landed for them: mint good, amber bad.
+              stroke={n.fact.valence ? (n.fact.valence > 0 ? "var(--good)" : "var(--warn)") : undefined} strokeWidth={2} paintOrder="stroke">
+              <title>{n.fact.feeling ? `${n.fact.text} (felt ${n.fact.feeling})` : n.fact.text}</title>
+            </circle>
+          ))}
+          {/* Typed links from the person to a topic: coloured by what they say and how it was said; ringed when a chat line is stored. */}
+          {marks.map((m) => (
+            <g key={m.edge.id} role="button" tabIndex={0} className="cursor-pointer outline-none" opacity={dim([m.hub])}
+              aria-label={`${who(m.edge.from)} ${m.edge.rel} ${who(m.edge.to)}${m.edge.quoted ? ", show what was said" : ""}`} aria-pressed={open?.id === m.edge.id}
+              onClick={() => show(m.edge)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), show(m.edge))}>
+              <circle cx={m.x} cy={m.y} r={open?.id === m.edge.id ? 6 : 4.5} fill={edgeColor(m.edge)} stroke={m.edge.quoted ? "var(--fg)" : "var(--surface)"} strokeWidth={1.5} />
+              <title>{`${who(m.edge.from)} ${m.edge.rel}${m.edge.label ? ` (${m.edge.label})` : ""} ${who(m.edge.to)}${m.edge.tone ? `, said ${m.edge.tone}` : ""}${m.edge.at ? `, ${m.edge.at}` : ""}`}</title>
+            </g>
+          ))}
+          <circle cx={CX} cy={CY} r={30} fill="var(--accent)" />
+          <text x={CX} y={CY + 4} textAnchor="middle" fontSize={12} fontWeight={600} fill="var(--on-accent)">{name.split(" ")[0].slice(0, 9)}</text>
+          {hubs.map((h) => (
+            <g
+              key={h.name} role="button" tabIndex={0} aria-pressed={selected === h.name} aria-label={`${h.name}, ${h.n} memories`} className="cursor-pointer outline-none"
+              opacity={dim([h.name])}
+              onClick={() => onSelect(selected === h.name ? null : h.name)}
+              onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onSelect(selected === h.name ? null : h.name))}
+            >
+              <circle cx={h.x} cy={h.y} r={10 + Math.min(8, h.n * 2)} fill="var(--fill)" stroke={selected === h.name ? "var(--accent)" : "var(--control)"} strokeWidth={selected === h.name ? 2 : 1} />
+              <text x={h.x} y={h.y + 3.5} textAnchor="middle" fontSize={10} fill="var(--fg)">{h.n}</text>
+              {flags.has(h.name) && (
+                <g>
+                  <circle cx={h.x + 12} cy={h.y - 12} r={7} fill="var(--warn)" />
+                  <text x={h.x + 12} y={h.y - 8.5} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--surface)">!</text>
+                  <title>{flags.get(h.name)!.map((f) => f.text).join("\n\n")}</title>
+                </g>
+              )}
+              <text x={h.x + side(h.a) * 16} y={h.y + (Math.sin(h.a) < -0.3 ? -24 : 34)} textAnchor={(["start", "middle", "end"] as const)[side(h.a) + 1]} fontSize={11} fill="var(--muted)" stroke="var(--surface)" strokeWidth={4} paintOrder="stroke">{h.name}</text>
+            </g>
+          ))}
+        </svg>
+      </div>
       {open && (
         <div className="mx-4 mb-3 rounded-xl border border-line p-3 text-sm" aria-live="polite">
           <p>
             <span style={{ color: edgeColor(open) }}>●</span> {who(open.from)} {open.rel.toLowerCase().replace("_", " ")}{open.label ? ` (${open.label})` : ""} {who(open.to)}
             {open.tone && <span className="text-muted"> · said {open.tone}</span>}{open.at && <span className="text-muted"> · {open.at}</span>}
           </p>
-          {quote === "loading" ? <p className="mt-1 text-xs text-dim">Finding what was said…</p>
-            : quote && quote.id === open.id ? <blockquote className="mt-2 border-l-2 border-heart pl-3 text-muted">&ldquo;{quote.text}&rdquo;<footer className="mt-1 text-xs text-dim">{quote.by}, {quote.date}</footer></blockquote>
+          {quote === "loading" ? <p className="mt-1 text-xs text-dim">Finding what was said</p>
+            : quote && quote.id === open.id ? <blockquote className="mt-2 border-l-2 border-accent pl-3 text-muted">&ldquo;{quote.text}&rdquo;<footer className="mt-1 text-xs text-dim">{quote.by}, {quote.date}</footer></blockquote>
             : <p className="mt-1 text-xs text-dim">{open.quoted ? "The line is no longer available." : "No chat line is stored for this yet."}</p>}
         </div>
       )}
       {selected && flags.has(selected) && (
-        <ul className="mx-4 mb-3 space-y-1 text-xs text-amber">
+        <ul className="mx-4 mb-3 space-y-1 text-xs text-warn">
           {flags.get(selected)!.map((f, i) => <li key={i}>! {f.text}</li>)}
         </ul>
       )}
       <p className="px-4 pb-3 text-xs text-dim">
-        Each ring is a person, place or topic; dots are memories, outlined green where it felt good for them and amber where it felt bad. Small dots on a spoke are what links them to that topic (green a liking or warm, red what they avoid or fear, amber a dislike or a guarded tone); a white ring means the exact line is stored: click it to read it. A &ldquo;!&rdquo; marks a finding. Click a ring to see its memories below.
+        Each ring is a person, place or topic; dots are memories, outlined green where it felt good for them and amber where it felt bad. Small dots on a spoke are what links them to that topic (green a liking or warm, red what they avoid or fear, amber a dislike or a guarded tone); a dark or light ring means the exact line is stored: click it to read it. A &ldquo;!&rdquo; marks a finding. Click a ring to see its memories below.
         {loose > 0 && ` ${loose} ${loose === 1 ? "memory isn't" : "memories aren't"} connected to anything yet.`}
       </p>
     </div>

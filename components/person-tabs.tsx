@@ -1,28 +1,22 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { useParams } from "next/navigation";
+import { NavLink } from "./nav-link";
 
-export function PersonTabs({ id }: { id: string }) {
-  const path = usePathname();
-  const tabs = [
-    { href: `/people/${id}`, label: "Read" },
-    { href: `/people/${id}/coach`, label: "Coach" },
-    { href: `/people/${id}/timeline`, label: "Timeline" },
-  ];
+const TABS = [["", "Read"], ["/coach", "Coach"], ["/timeline", "Timeline"]] as const;
+
+export function PersonTabs() {
+  const { id } = useParams<{ id: string }>();
   return (
-    <nav aria-label="Sections" className="flex gap-1 border-b border-line">
-      {tabs.map((t) => {
-        const active = path === t.href;
-        return (
-          <Link
-            key={t.href} href={t.href} aria-current={active ? "page" : undefined}
-            className={`-mb-px border-b-2 px-4 py-2.5 text-sm transition ${active ? "border-heart text-paper" : "border-transparent text-muted hover:text-paper"}`}
-          >
-            {t.label}
-          </Link>
-        );
-      })}
+    <nav aria-label="Sections" className="flex gap-5 border-b border-line">
+      {TABS.map(([path, label]) => (
+        <NavLink
+          key={label} href={`/people/${id}${path}`}
+          className="-mb-px flex h-ctl items-center gap-1.5 border-b-2 text-sm transition-colors" active="border-fg font-medium text-fg" idle="border-transparent text-muted hover:text-fg"
+        >
+          {label}
+        </NavLink>
+      ))}
     </nav>
   );
 }

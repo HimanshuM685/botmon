@@ -9,7 +9,7 @@ export const SIGNAL_KEYS = Object.keys(signalsSchema.shape) as (keyof typeof sig
 export type SignalKey = (typeof SIGNAL_KEYS)[number];
 export const isSignal = (k: unknown): k is SignalKey => typeof k === "string" && (SIGNAL_KEYS as string[]).includes(k);
 
-/** How each score reads on the page (components/analysis-view.tsx shows them in this order). */
+/** How each score reads on the page (components/signals.tsx shows them in this order). */
 export const SIGNAL_LABEL: Record<SignalKey, string> = {
   reciprocity: "Matches your effort", warmth: "Warmth", curiosityAboutUser: "Curious about you", effort: "Effort in replies",
   consistency: "Consistency", selfDisclosure: "Opens up", futureTalk: "Talks about plans",
@@ -47,6 +47,16 @@ export function pickBaseline<T extends Baseline>(reads: T[], current: Date): T |
   const older = reads.filter((r) => r.at < current).sort((a, b) => a.at.getTime() - b.at.getTime());
   const month = older.filter((r) => current.getTime() - r.at.getTime() >= GROWTH_DAYS * 86_400_000);
   return month.at(-1) ?? older[0];
+}
+
+/**
+ * From a person's reads, newest first: which one to show and which to compare it with. Both come from the one list,
+ * so the reads menu and the read on screen can never disagree, and the two can be loaded together.
+ */
+export function pickReads(reads: { id: string; createdAt: Date }[]) {
+  const [latest, ...rest] = reads;
+  if (!latest) return {};
+  return { latest: latest.id, baseline: pickBaseline(rest.map((r) => ({ at: r.createdAt, signals: null, id: r.id })), latest.createdAt)?.id };
 }
 
 export type Growth = { from: number; to: number; since: string; goal: boolean };

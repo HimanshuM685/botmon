@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { listModels, saveKey, type ActionState } from "@/app/actions";
 import { detectProvider, PROVIDERS, PROVIDER_IDS, type ProviderId } from "@/lib/ai/models";
+import { Button } from "./ui/controls";
 
 /** What the key's provider said it can use. `for`: the provider + key it was asked for, so stale answers are ignored. */
 type Listing = { for: string; state: "loading" | "ready" | "failed"; models?: string[]; error?: string };
@@ -58,24 +59,24 @@ export function KeyForm({ next }: { next?: string }) {
     <form action={action} className="space-y-5">
       <div role="radiogroup" aria-label="Provider" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {PROVIDER_IDS.map((id) => (
-          <button
-            key={id} type="button" role="radio" aria-checked={provider === id} onClick={() => setProvider(id)}
-            className={`rounded-2xl border px-3 py-3 text-left text-sm transition ${provider === id ? "border-heart bg-heart/10" : "border-line hover:bg-ink-3"}`}
+          <label
+            key={id}
+            className="relative cursor-pointer rounded-lg border border-control px-3 py-2.5 transition-[background-color,border-color,scale] duration-100 hover:bg-fill/60 active:scale-[.98] has-checked:border-fg has-checked:bg-fill has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent"
           >
+            <input type="radio" name="provider" value={id} checked={provider === id} onChange={() => setProvider(id)} className="absolute opacity-0" />
             <span className="block font-medium">{PROVIDERS[id].label}</span>
-            <span className="mt-0.5 block text-xs text-dim">{PROVIDERS[id].hint}</span>
-          </button>
+            <span className="mt-0.5 block text-xs text-muted">{PROVIDERS[id].hint}</span>
+          </label>
         ))}
       </div>
-      <input type="hidden" name="provider" value={provider} />
 
       <div>
-        <div className="mb-1.5 flex items-baseline justify-between">
-          <label className="label mb-0" htmlFor="apiKey">API key</label>
-          <a href={p.keyUrl} target="_blank" rel="noreferrer" className="text-xs text-heart hover:underline">Get a key ↗</a>
+        <div className="flex items-baseline justify-between">
+          <label className="label" htmlFor="apiKey">API key</label>
+          <a href={p.keyUrl} target="_blank" rel="noreferrer" className="link py-0.5 text-[13px] pointer-coarse:py-3">Get a {p.label} key</a>
         </div>
         <input
-          id="apiKey" name="apiKey" type="password" className="input font-mono" placeholder="Paste your key" required autoComplete="off" spellCheck={false}
+          id="apiKey" name="apiKey" type="password" className="input" placeholder="Paste your key" required autoComplete="off" spellCheck={false}
           value={apiKey}
           onChange={(e) => {
             setApiKey(e.target.value);
@@ -88,7 +89,9 @@ export function KeyForm({ next }: { next?: string }) {
 
       <div>
         <label className="label" htmlFor="model">Model</label>
-        {list?.state === "ready" ? (
+        {list?.state === "loading" ? (
+          <div className="skel h-ctl rounded-lg" />
+        ) : list?.state === "ready" ? (
           <>
             {all.length > 8 && (
               <input
@@ -102,28 +105,28 @@ export function KeyForm({ next }: { next?: string }) {
                 }}
               />
             )}
-            <select id="model" name="model" className="input font-mono" value={model} onChange={(e) => setPicked(e.target.value)} required>
+            <select id="model" name="model" className="select" value={model} onChange={(e) => setPicked(e.target.value)} required>
               {options.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
-            {q && !shown.length && <p className="mt-1.5 text-xs text-amber">No model matches “{query.trim()}”.</p>}
+            {q && !shown.length && <p className="mt-1.5 text-[13px] text-warn">No model matches &ldquo;{query.trim()}&rdquo;.</p>}
           </>
         ) : (
           <>
-            <input key={provider} id="model" name="model" className="input font-mono" list={`models-${provider}`} defaultValue={p.models[0]} required />
+            <input key={provider} id="model" name="model" className="input" list={`models-${provider}`} defaultValue={p.models[0]} required />
             <datalist id={`models-${provider}`}>
               {p.models.map((m) => <option key={m} value={m} />)}
             </datalist>
           </>
         )}
-        <p className="mt-1.5 text-xs text-dim" aria-live="polite">
-          {list?.state === "loading" && "Checking which models this key can use…"}
+        <p className="mt-1.5 text-[13px] text-dim" aria-live="polite">
+          {list?.state === "loading" && "Checking which models this key can use"}
           {list?.state === "ready" && `${list.models!.length} models available with this ${p.label} key.`}
-          {list?.state === "failed" && <span className="text-amber">{list.error}</span>}
+          {list?.state === "failed" && <span className="text-warn">{list.error}</span>}
           {!list && "Paste your key to see the models it can use."}
         </p>
       </div>
 
-      <button className="btn-primary" disabled={pending}>{pending ? "Checking key…" : "Verify & save"}</button>
+      <Button pending={pending} disabled={list?.state === "loading"}>Check and save</Button>
     </form>
   );
 }

@@ -1,16 +1,17 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import type { ActionState } from "@/app/actions";
+import { Button } from "./ui/controls";
+import { Dialog } from "./ui/dialog";
 
 /**
- * A button that opens a confirm dialog (native <dialog>: focus trap, Esc, backdrop) before a destructive action.
- * The dialog is only mounted while open, so long lists don't carry one hidden dialog per row.
+ * A button that opens a confirm dialog before a destructive action.
  * `action` errors and failures toast and keep the dialog open; `onDone` runs (awaited) only after success.
  */
 export function ConfirmButton({
-  action, title, description, confirmLabel = "Delete", children, className = "btn-danger h-9 px-4", ariaLabel, onDone,
+  action, title, description, confirmLabel = "Delete", children, className = "btn-danger", ariaLabel, onDone,
 }: {
   action: () => Promise<ActionState | void>;
   title: string;
@@ -23,8 +24,6 @@ export function ConfirmButton({
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const titleId = useId();
-  const descId = useId();
 
   async function confirm() {
     setPending(true);
@@ -52,34 +51,16 @@ export function ConfirmButton({
 
   return (
     <>
-      <button type="button" className={className} aria-label={ariaLabel} onClick={() => setOpen(true)}>
+      <button type="button" className={className} aria-label={ariaLabel} title={ariaLabel} onClick={() => setOpen(true)}>
         {children}
       </button>
       {open && (
-        <dialog
-          ref={(el) => {
-            if (el && !el.open) el.showModal();
-          }}
-          aria-labelledby={titleId}
-          aria-describedby={descId}
-          onClose={() => setOpen(false)}
-          onCancel={(e) => pending && e.preventDefault()}
-          onClick={(e) => e.target === e.currentTarget && !pending && setOpen(false)}
-          className="m-auto w-[min(92vw,28rem)] rounded-3xl border border-line bg-ink-2 p-0 text-paper shadow-2xl backdrop:bg-ink/80 backdrop:backdrop-blur-sm"
-        >
-          <div className="p-6 sm:p-7">
-            <h2 id={titleId} className="display text-2xl">{title}</h2>
-            <div id={descId} className="mt-3 text-sm leading-relaxed text-muted">{description}</div>
-            <div className="mt-7 flex justify-end gap-3">
-              <button type="button" className="btn-ghost" disabled={pending} onClick={() => setOpen(false)} autoFocus>
-                Cancel
-              </button>
-              <button type="button" className="btn-danger bg-heart/10" disabled={pending} onClick={confirm}>
-                {pending ? "Working…" : confirmLabel}
-              </button>
-            </div>
+        <Dialog title={title} description={description} locked={pending} onClose={() => setOpen(false)}>
+          <div className="mt-6 flex justify-end gap-2">
+            <button type="button" className="btn-ghost" disabled={pending} onClick={() => setOpen(false)} autoFocus>Cancel</button>
+            <Button type="button" className="btn-danger" pending={pending} onClick={confirm}>{confirmLabel}</Button>
           </div>
-        </dialog>
+        </Dialog>
       )}
     </>
   );

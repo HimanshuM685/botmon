@@ -7,7 +7,8 @@
 // NEVER point it at production: it refuses unless NEEDLE_DB names the database host, so it can't run by accident.
 // Without a key it runs the sittings and word search only. With one, the detail pass reads the sittings around each
 // detail (NEEDLE_DETAILS=all reads every sitting: ~1,800 calls at 5 lakh) and every sitting is embedded
-// (NEEDLE_EMBED=none skips that). The test user is deleted at the end unless NEEDLE_KEEP=1.
+// (NEEDLE_EMBED=none skips that). With EMBED_URL set, sittings are embedded by that server instead, key or no key.
+// The test user is deleted at the end unless NEEDLE_KEEP=1.
 import "dotenv/config";
 import { gzipSync } from "node:zlib";
 import { generateText, tool } from "ai";
@@ -15,6 +16,7 @@ import { db } from "@/lib/db";
 import { getModel } from "@/lib/ai/provider";
 import { REMEMBER_DETAIL } from "@/lib/ai/coach";
 import { encrypt } from "@/lib/crypto";
+import { meaningOn } from "@/lib/ai/embed";
 import { embedModelFor, PROVIDER_IDS, PROVIDERS, type ProviderId } from "@/lib/ai/models";
 import { rateLimit } from "@/lib/ai/limits";
 import { embedEpisodes, memoryWork, readDetails, syncEpisodes } from "@/lib/memory/episodes";
@@ -156,7 +158,7 @@ try {
   let t = Date.now();
   let steps = 0;
   await until("sittings", async () => (steps++, syncEpisodes(chat, msgs)));
-  const work = await memoryWork(chat.id, key ?? { provider: "GROQ" });
+  const work = await memoryWork(chat.id, key);
   console.log(`sittings: ${work.total} in ${steps} steps, ${secs(t)}`);
 
   if (key) {
@@ -182,17 +184,16 @@ try {
     });
     const facts = await db.personFact.count({ where: { personId: person.id } });
     console.log(`details: ${facts} memories saved, ${secs(t)}`);
-
-    if (embedModelFor(key.provider) && process.env.NEEDLE_EMBED !== "none") {
-      t = Date.now();
-      await until("embed", async () => {
-        await embedEpisodes(chat.id, key);
-        const left = (await memoryWork(chat.id, key)).embedLeft;
-        console.log(`  embed: ${left} sittings left`);
-        return left === 0;
-      });
-      console.log(`embed: done, ${secs(t)}`);
-    }
+  }
+  if ((meaningOn() || (key && embedModelFor(key.provider))) && process.env.NEEDLE_EMBED !== "none") {
+    t = Date.now();
+    await until("embed", async () => {
+      await embedEpisodes(chat.id, key);
+      const left = (await memoryWork(chat.id, key)).embedLeft;
+      console.log(`  embed: ${left} sittings left`);
+      return left === 0;
+    });
+    console.log(`embed: done, ${secs(t)}`);
   }
 
   // Ask as the coach does: its model fills remember_detail's query and words (NEEDLE_EXPAND=none: the question alone).

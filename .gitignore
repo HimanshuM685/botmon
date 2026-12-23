@@ -42,3 +42,6 @@ yarn-error.log*
 next-env.d.ts
 /generated
 .neon
+
+# de-identified training sets (npm run training)
+/training-data

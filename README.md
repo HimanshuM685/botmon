@@ -15,13 +15,15 @@ Upload a WhatsApp or Instagram chat with someone you care about (crush, girlfrie
 - Evidence on every link: the exact chat line it rests on (stored encrypted, like the chat), its date and how it was said (warm, sarcastic, reluctant…). A sarcastic offer is not read as care. A changed preference replaces the old one and keeps it as history
 - Findings from the links, stored per person: effort at a cost, a changed mind, something they remembered weeks later, warming or cooling over a month, an open promise. A new finding refreshes the read's advice by itself
 - With a Gemini, OpenAI or NVIDIA key, names are also matched by meaning ("curd" finds "dahi") using embeddings of node labels only, never chat lines. With Grok, Groq or OpenRouter the same flows run on spelling alone
+- Chats are also searched by meaning ("what food does she like" finds "wonton"). With `EMBED_URL` set, by one model on your own embedding server, for every user; without it, by the user's key where it can embed
 - The coach texts like a friend: it investigates first (private notes you never see), then replies in a few short texts, in the way you text. A message to send comes in its own bubble with Copy. It picks up your nicknames, in-jokes, how they reacted last time and what is coming up this week. Anything in quotation marks is checked against the real chat
 - Memory map: typed links from the person to each topic, coloured by what they say and how it was said, findings flagged on the topics they rest on; click a link to read the exact line behind it
 - Scores you can work on: each of the 7 scores on the read comes with one specific thing to try (tied to something real in your chat, never "talk more"). "Improve this" opens a coach conversation about that score and sets it as a goal; later reads show how each score moved since about a month ago (or since you started working on it) and mark a goal reached when it goes up a level
 - You (/me): one profile of you, learned only from your own side of every chat and what you tell the coach: interests, values, habits, how you text and show care, strengths and blind spots, each backed by your own lines. Every person's coach uses it and spots what you have in common; it stays when you delete a person (or you can make it forget). Edit, pin, hide or add to it, and talk about yourself in "Coach me".
 - Timeline (long-term memory) per person: filled by reads and the coach, editable by you, used in every read and chat
-- 30-day trash for everything (people, chats, reads, coach conversations, timeline items, the account); restore any time, then erased when you run `npm run purge`
+- 30-day trash for everything (people, chats, reads, coach conversations, timeline items, the account); restore any time, then erased by a daily job (or `npm run purge`)
 - Analysis streams in live; history kept per person
+- Training is opt-in and off by default: "Help train botmon" (asked once on the dashboard, always in Settings). Only users who agreed go into a training set, with known names, contact details and dates replaced
 - Export / delete everything from Settings; the export includes the memory graph, and purge removes graph nodes nothing stands behind any more
 
 > Google AI Pro / Gemini app subscriptions can't be used by third-party apps (Google offers no OAuth path for that quota), so users bring an API key.
@@ -50,11 +52,15 @@ Google sign-in uses Neon's shared development credentials out of the box; localh
    `<NEON_AUTH_BASE_URL>/callback/google`, then
    `neon neon-auth oauth-provider add google --oauth-client-id ... --oauth-client-secret ...`
 2. Trust your domain: `neon neon-auth domain add https://<your-domain>`
-3. Vercel env vars: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, `ENCRYPTION_KEY`.
-   Migrations run on deploy (`vercel-build` runs `prisma migrate deploy`).
+3. Vercel env vars: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, `ENCRYPTION_KEY`, `CRON_SECRET` (the daily trash purge refuses to run without it). `vercel.json` runs the app in Singapore (`sin1`), next to the database; if yours is elsewhere, change it to match.
+   Migrations run on production deploys (`vercel-build` runs `prisma migrate deploy`). Preview deploys skip them, so a pull request can't change the database before it is merged. Set `EMBED_URL` for Production only: a preview may run on a database without its newest columns.
 4. Custom SMTP for auth emails if you add email sign-in later: https://neon.com/docs/auth/production-checklist.md
 
-Trash purge: deleted items stay 30 days; nothing is erased automatically. Run `npm run purge` (uses `.env`, add `-- --dry-run` to preview) to permanently erase everything past the window, including Neon Auth identities of deleted accounts.
+Embedding server (optional): run Qwen3-Embedding-0.6B behind an OpenAI-style `/v1/embeddings` (Text Embeddings Inference or vLLM) on HTTPS, with an API key and request logging off: it receives chat text. Set `EMBED_URL` (ending in `/v1`) and `EMBED_KEY`, deploy, then run `npm run embed` (uses `.env`, add `-- --dry-run` to preview) for the chats already stored. If the server is down, recall searches by words. Unset `EMBED_URL` and deploy to turn it off.
+
+Trash purge: deleted items stay 30 days, then a daily Vercel cron (`vercel.json`, `/api/jobs/purge`) permanently erases them, including Neon Auth identities of deleted accounts. On another host, call that route daily with `Authorization: Bearer $CRON_SECRET`. By hand: `npm run purge` (uses `.env`, add `-- --dry-run` to preview).
+
+Training set: `npm run training` (uses `.env`, add `-- --dry-run` to count) writes de-identified JSONL to `training-data/` from users who agreed. Run it right before training and delete the folder within 30 days, as the privacy page promises. `-- --ai-outputs` adds what the AI providers' models wrote: check their terms first. If you change what training covers, update the privacy page and raise `TRAINING_VERSION` (`lib/training/consent.ts`) so everyone is asked again.
 
 **Never change or lose `ENCRYPTION_KEY`** — stored chats and API keys become unreadable.
 

@@ -17,6 +17,7 @@ import { db } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { MAX_PEOPLE, currentChat, getActiveKey, getPerson } from "@/lib/data";
 import { alive } from "@/lib/trash";
+import { TRAINING_VERSION } from "@/lib/training/consent";
 import { MODELS_URL, parseModelList, PROVIDER_IDS, type ProviderId } from "@/lib/ai/models";
 import { getModel, providerError } from "@/lib/ai/provider";
 import { RELATIONS } from "@/lib/ai/prompt";
@@ -40,13 +41,14 @@ export async function savePerson(_: ActionState, form: FormData): Promise<Action
   if (id) {
     if (!(await getPerson(user.id, id))) return { error: "Not found" };
     await db.person.update({ where: { id }, data: parsed.data });
-    revalidatePath(`/people/${id}`);
+    revalidatePath("/", "layout"); // the name is in the sidebar too
     return { ok: true };
   }
   // ponytail: count-then-insert can race to 4 on double submit; add a DB trigger if that ever matters
   if ((await db.person.count({ where: { userId: user.id, ...alive } })) >= MAX_PEOPLE)
     return { error: `You can track up to ${MAX_PEOPLE} people.` };
   const person = await db.person.create({ data: { ...parsed.data, userId: user.id } });
+  revalidatePath("/", "layout"); // the sidebar lists people
   redirect(`/people/${person.id}`);
 }
 
@@ -180,6 +182,18 @@ export async function setDefaultProvider(input: ProviderId) {
   if (!(await db.apiKey.findFirst({ where: { userId: user.id, provider } }))) return;
   await db.user.update({ where: { id: user.id }, data: { defaultProvider: provider } });
   revalidatePath("/settings");
+}
+
+/** The user's answer to "Help train botmon". Off takes effect at once: training sets are built only from users who are on. */
+export async function setTraining(on: boolean): Promise<ActionState> {
+  const user = await requireUser();
+  const parsed = z.boolean().safeParse(on);
+  if (!parsed.success) return { error: "Invalid choice" };
+  const now = new Date();
+  await db.user.update({ where: { id: user.id }, data: { trainingConsentAt: parsed.data ? now : null, trainingAnsweredAt: now, trainingVersion: TRAINING_VERSION } });
+  revalidatePath("/dashboard");
+  revalidatePath("/settings");
+  return { ok: true };
 }
 
 export async function deleteAccount(): Promise<ActionState> {

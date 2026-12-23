@@ -7,7 +7,8 @@ import { exportEdge } from "@/lib/graph/export";
 export async function GET() {
   const userId = await getUserId();
   if (!userId) return Response.json({ error: "Not signed in" }, { status: 401 });
-  if (!(await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { id: true } })))
+  const training = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { trainingConsentAt: true, trainingAnsweredAt: true, trainingVersion: true } });
+  if (!training)
     return Response.json({ error: "Account is scheduled for deletion. Restore it to export." }, { status: 403 });
   // Everything, including items in the trash (they carry deletedAt).
   const people = await db.person.findMany({
@@ -50,7 +51,7 @@ export async function GET() {
     traits: traits.map(({ evidence, ...t }) => ({ ...t, evidence: evidence.map((e) => exportEdge(e, decrypt)) })),
     threads: selfThreads,
   };
-  return new Response(JSON.stringify({ exportedAt: new Date(), you, people: data }, null, 2), {
+  return new Response(JSON.stringify({ exportedAt: new Date(), training, you, people: data }, null, 2), {
     headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="botmon-export.json"' },
   });
 }

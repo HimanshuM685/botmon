@@ -3,11 +3,16 @@
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { gzipSync, strToU8 } from "fflate";
+import { ChevronRight, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { parseFiles, parseWhatsApp, type ParsedChat } from "@/lib/parsers";
 import { namesMatch, trimToNew } from "@/lib/merge";
 import { capText, uploadParts } from "@/lib/upload";
 import { removeChat } from "@/app/actions";
+import { Button, Segmented } from "./ui/controls";
+import { LocalDate } from "./ui/local-date";
+
+const summary = "flex min-h-11 cursor-pointer list-none items-center font-medium text-muted transition-colors hover:text-fg [&::-webkit-details-marker]:hidden";
 
 type Existing = { myName: string; theirName: string; lastAt: number } | null;
 const looksLike = (sender: string, personName: string) => sender.toLowerCase().includes(personName.toLowerCase().split(" ")[0]);
@@ -157,92 +162,92 @@ export function ChatUploader({ personId, personName, existing, selfNames = [] }:
   const replaces = existing && them && (existing.myName !== me || existing.theirName !== them) ? existing.theirName : null;
 
   if (!open)
-    return <button className="btn-ghost h-9 px-4" onClick={() => setOpen(true)}>Add newer export</button>;
+    return <button type="button" className="btn-ghost" onClick={() => setOpen(true)}>Add newer export</button>;
 
+  const senders = chat?.senders.slice(0, 8) ?? [];
   return (
-    <section className="card p-6 sm:p-8">
-      <h2 className="display text-2xl">{hasChat ? "Add a newer export" : "Add your chat"}</h2>
+    <section className="card w-full p-5 sm:p-6">
+      <div className="flex items-start gap-3">
+        <h2 className="mr-auto text-base font-semibold">{hasChat ? "Add a newer export" : `Add your chat with ${personName}`}</h2>
+        {hasChat && !busy && <button type="button" className="btn-icon -mt-1.5 -mr-2" aria-label="Close" onClick={() => { setChat(null); setOpen(false); }}><X className="size-4" /></button>}
+      </div>
       {existing && (
-        <p className="mt-2 text-sm text-muted">
-          You have messages up to <strong className="text-paper">{fmt(existing.lastAt)}</strong>. Drop a fresh export of the same chat and only newer messages get added. A chat with different people replaces it.
+        <p className="mt-1 max-w-prose text-muted">
+          You have messages up to <strong className="font-medium text-fg"><LocalDate at={existing.lastAt} options={{ day: "numeric", month: "short" }} /></strong>. Drop a fresh export of the same chat and only newer messages get added. A chat with different people replaces it.
         </p>
       )}
 
       {!chat ? (
         <>
-          <details className="mt-3 text-sm text-muted">
-            <summary className="cursor-pointer text-paper/80 hover:text-paper">How do I export?</summary>
-            <div className="mt-3 space-y-2 leading-relaxed">
-              <p><strong className="text-paper">WhatsApp:</strong> open the chat → ⋮ / contact name → More → Export chat → Without media. Upload the .txt or .zip.</p>
-              <p><strong className="text-paper">Instagram:</strong> Accounts Center → Your information → Download your information → Messages, format <em>JSON</em>. Upload the <code>message_1.json</code> files from that person&apos;s folder (or the folder zipped).</p>
-            </div>
-          </details>
-
-          <div
-            role="button" tabIndex={0}
+          <button
+            type="button"
             onClick={() => input.current?.click()}
-            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && input.current?.click()}
             onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
             onDragLeave={() => setDrag(false)}
             onDrop={(e) => { e.preventDefault(); setDrag(false); onFiles(e.dataTransfer.files); }}
-            className={`mt-5 grid cursor-pointer place-items-center rounded-2xl border-2 border-dashed px-6 py-12 text-center transition ${drag ? "border-heart bg-heart/5" : "border-line hover:border-muted"}`}
+            className={`mt-4 flex w-full flex-col items-center rounded-xl border border-dashed px-6 py-10 text-center transition-[background-color,border-color,scale] duration-100 active:scale-[.99] ${drag ? "border-accent bg-accent/5" : "border-control hover:border-dim hover:bg-fill/50"}`}
           >
-            <p className="font-medium">Tap or drop your export here</p>
-            <p className="mt-1 text-sm text-dim">.txt, .zip or .json · read in your browser first</p>
-          </div>
+            <Upload className="size-5 text-muted" />
+            <span className="mt-3 font-medium">{drag ? "Drop it here" : "Choose your export, or drop it here"}</span>
+            <span className="mt-1 text-[13px] text-dim">A .txt, .zip or .json file. It is read in your browser first.</span>
+          </button>
           <input ref={input} type="file" accept=".txt,.zip,.json,text/plain,application/zip,application/json" multiple hidden onChange={(e) => onFiles(e.target.files)} />
 
-          <details ref={openOnPhone} className="mt-4 text-sm">
-            <summary className="cursor-pointer text-muted hover:text-paper">Or paste WhatsApp text</summary>
-            <p className="mt-3 text-muted">Select messages in the WhatsApp chat and tap Copy, or copy the text of an exported chat. Both work.</p>
-            <label className="sr-only" htmlFor="paste-box">WhatsApp text</label>
-            {/* 16px on phones: smaller text makes iOS zoom the page when the box is focused. */}
-            <textarea
-              id="paste-box" ref={box} rows={6} defaultValue={kept} autoCapitalize="off" autoCorrect="off" spellCheck={false}
-              className="input mt-3 h-auto py-3 font-mono text-base sm:text-xs"
-              placeholder={"[14/11, 9:41 pm] Riya: hey\n14/11/26, 9:42 pm - You: hi"}
-            />
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" className="btn-ghost h-11 px-4 sm:h-9" onClick={fromClipboard}>Paste from clipboard</button>
-              <button type="button" className="btn-primary h-11 px-4 sm:h-9" onClick={readPasted}>Use pasted text</button>
-            </div>
-          </details>
+          <div className="mt-3 divide-y divide-line border-y border-line">
+            <details className="group">
+              <summary className={summary}><span className="mr-auto">How to export a chat</span><ChevronRight className="size-4 text-dim transition-transform duration-150 group-open:rotate-90" /></summary>
+              <div className="max-w-prose space-y-2 pb-4 text-muted">
+                <p><strong className="font-medium text-fg">WhatsApp:</strong> open the chat, tap the contact name or the menu, then Export chat, Without media. Upload the .txt or .zip.</p>
+                <p><strong className="font-medium text-fg">Instagram:</strong> Accounts Center, Your information, Download your information, Messages, in JSON format. Upload the <code>message_1.json</code> files from that person&apos;s folder, or the folder zipped.</p>
+              </div>
+            </details>
+            <details ref={openOnPhone} className="group">
+              <summary className={summary}><span className="mr-auto">Paste WhatsApp text instead</span><ChevronRight className="size-4 text-dim transition-transform duration-150 group-open:rotate-90" /></summary>
+              <div className="pb-4">
+                <p className="text-muted">Select messages in the WhatsApp chat and tap Copy, or copy the text of an exported chat. Both work.</p>
+                <label className="sr-only" htmlFor="paste-box">WhatsApp text</label>
+                <textarea
+                  id="paste-box" ref={box} rows={6} defaultValue={kept} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  className="input mt-3 h-auto resize-y py-2"
+                  placeholder={"[14/11, 9:41 pm] Riya: hey\n14/11/26, 9:42 pm - You: hi"}
+                />
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" className="btn-primary" onClick={readPasted}>Use this text</button>
+                  <button type="button" className="btn-ghost" onClick={fromClipboard}>Paste from clipboard</button>
+                </div>
+              </div>
+            </details>
+          </div>
         </>
       ) : (
-        <div className="mt-5 space-y-5">
-          <p className="text-sm text-muted">
-            Found <strong className="text-paper">{chat.messages.length.toLocaleString()}</strong> messages from{" "}
+        <div className="mt-4 space-y-5">
+          <p className="text-muted">
+            Found <strong className="font-medium tabular-nums text-fg">{chat.messages.length.toLocaleString()}</strong> messages from{" "}
             {new Date(chat.messages[0].ts).toLocaleDateString()} to {new Date(chat.messages.at(-1)!.ts).toLocaleDateString()}.
           </p>
-          <fieldset>
-            <legend className="label">Which one is you?</legend>
-            <div className="flex flex-wrap gap-2">
-              {chat.senders.slice(0, 8).map((s) => (
-                <button key={s} type="button" onClick={() => setMe(s)}
-                  className={`rounded-full border px-4 py-2 text-sm transition ${me === s ? "border-heart bg-heart text-ink" : "border-line hover:bg-ink-3"}`}>
-                  {s}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+          <div>
+            <p className="label">Which one is you?</p>
+            <Segmented label="Which one is you?" name="me" value={me} options={senders.map((s) => [s, s] as const)} onChange={setMe} />
+          </div>
           {them && (
-            <div className="space-y-2 text-sm">
-              <p className="text-muted">Chat between <strong className="text-paper">{me}</strong> and <strong className="text-paper">{them}</strong>, saving to <strong className="text-paper">{personName}</strong>.</p>
+            <div className="space-y-2">
+              <p className="text-muted">Chat between <strong className="font-medium text-fg">{me}</strong> and <strong className="font-medium text-fg">{them}</strong>, saving to <strong className="font-medium text-fg">{personName}</strong>.</p>
               {!namesMatch(personName, them) && (
-                <p role="alert" className="rounded-xl border border-amber/40 bg-amber/5 px-4 py-3 text-amber">
+                <p role="alert" className="rounded-lg bg-warn/10 px-3.5 py-2.5 text-warn">
                   This page is for {personName}, but this chat is with {them}. Wrong person? If it&apos;s the same person under another name, carry on.
                 </p>
               )}
               {replaces && <p className="text-muted">This replaces the current chat with {replaces}. That one goes to Trash, and comes back if you undo.</p>}
             </div>
           )}
-          <label className="flex items-start gap-3 text-sm text-muted">
-            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5 size-4 accent-[var(--heart)]" />
+          <label className="flex min-h-ctl cursor-pointer items-center gap-2.5">
+            <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="check" />
             I&apos;m part of this conversation and I&apos;ll keep what I learn here private.
           </label>
-          <div className="flex gap-3">
-            <button className="btn-primary" disabled={!consent || !me || busy} onClick={upload}>{busy ? (part ? `Saving part ${part.at} of ${part.of}…` : "Encrypting…") : "Save chat"}</button>
-            <button className="btn-ghost" onClick={() => setChat(null)}>Back</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" pending={busy} disabled={!consent || !me} onClick={upload}>Save chat</Button>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => setChat(null)}>Back</button>
+            {busy && <p role="status" className="text-[13px] tabular-nums text-muted">{part ? `Saving part ${part.at} of ${part.of}` : "Encrypting and saving"}</p>}
           </div>
         </div>
       )}
