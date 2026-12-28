@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "./db";
 import { alive } from "./trash";
 import { diffFindings } from "./graph/findings";
-import { resolveByMeaning, storeEmbeddings } from "./graph/vectors";
+import { resolveByMeaning } from "./graph/vectors";
 import type { ProviderId } from "./ai/models";
 import type { FactInput } from "./facts";
 import { buildGraph, planMemory, ungrounded, type GEdge, type GFact, type GNode, type Triple } from "./graph";
@@ -15,7 +15,7 @@ export type MemoryInput = FactInput & { triples?: Triple[] };
 export type GraphDelta = { nodes: GNode[]; edges: GEdge[]; aliases: { nodeId: string; alias: string }[] };
 const emptyDelta = (): GraphDelta => ({ nodes: [], edges: [], aliases: [] });
 
-const nodeSelect = { id: true, key: true, label: true, kind: true, aliases: true, embedModel: true } as const;
+const nodeSelect = { id: true, key: true, label: true, kind: true, aliases: true, vectorSpace: true } as const;
 const edgeSelect = { id: true, fromId: true, toId: true, rel: true, label: true, factId: true, at: true, tone: true, polarity: true, quoteSender: true, confidence: true, supersededById: true, quoteCipher: true } as const;
 
 /** A person's graph rows. Edges of trashed memories are dropped later by buildGraph (it only knows alive facts). */
@@ -62,7 +62,7 @@ export async function linkMemories(person: Person, items: { factId: string; tags
     Promise.all(list.map(({ nodeId, alias }) => db.$executeRaw`UPDATE "MemoryNode" SET "aliases" = array_append("aliases", ${alias}) WHERE "id" = ${nodeId} AND "personId" = ${person.id} AND NOT (${alias} = ANY("aliases"))`));
   let first = plan(nodes);
   // With a key that can embed: a new name that means an existing node ("curd" for "dahi") becomes its alias.
-  const meaning = await resolveByMeaning(person.id, key, first.fresh);
+  const meaning = await resolveByMeaning(person.id, key, first.fresh, before);
   if (meaning.same.size) {
     same = meaning.same;
     first = plan(nodes);
@@ -70,7 +70,7 @@ export async function linkMemories(person: Person, items: { factId: string; tags
   if (first.addNodes.length) {
     await db.memoryNode.createMany({ data: first.addNodes.map((n) => ({ ...n, personId: person.id })), skipDuplicates: true });
     // The new nodes keep the vectors that were just computed for them.
-    if (meaning.model) await storeEmbeddings(person.id, meaning.model, first.addNodes.flatMap((n) => (meaning.vectors.has(n.key) ? [{ id: n.id, vector: meaning.vectors.get(n.key)! }] : []))).catch(() => undefined);
+    await meaning.store(first.addNodes);
     // Plan again against what is really stored, so edge endpoints are the surviving rows.
     const stored = await db.memoryNode.findMany({ where: { personId: person.id }, select: nodeSelect });
     const again = plan(stored);

@@ -11,6 +11,7 @@
     "postinstall": "prisma generate",
     "vercel-build": "([ \"$VERCEL_ENV\" = preview ] || prisma migrate deploy) && next build",
     "embed": "tsx --conditions=react-server scripts/embed.mts",
+    "vectors": "tsx --conditions=react-server scripts/vectors.mts",
     "purge": "tsx --conditions=react-server scripts/purge.mts",
     "training": "tsx --conditions=react-server scripts/training.mts",
     "eval": "tsx --conditions=react-server scripts/eval.mts",
@@ -28,6 +29,7 @@
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
+    "@qdrant/js-client-rest": "^1.21.0",
     "@vercel/functions": "^3.11.2",
     "ai": "^7.0.172",
     "clsx": "^2.1.1",
@@ -56,5 +58,10 @@
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6",
+    "mysql2": "^3.27.0"
   }
 }

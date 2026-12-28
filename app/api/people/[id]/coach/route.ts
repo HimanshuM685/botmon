@@ -77,7 +77,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   const graph = buildGraph(graphRows.nodes, graphRows.edges, facts, { them: person.name });
   const said = message.parts.map((p) => p.text).join(" ");
   // What the message is about: nodes it names, plus (with a key that can embed) nodes its other words mean.
-  const focusNodes = await focusOf(graph, person.id, key, said);
+  const focusNodes = await focusOf(graph, userId, person.id, key, said);
   // Findings first seen since this conversation's previous turn come first, marked as new. rows[0] is the message just saved.
   const fresh = newSince(findings, rows[1]?.createdAt);
   const graphBrief = graph.brief(focusNodes.map((n) => n.id), fresh).slice(0, 12_000);
@@ -123,7 +123,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     },
     findings,
     searchHistory: (query, limit) => searchCoachHistory(person.id, message.id, query, limit),
-    recallDetail: (query, words) => recallMemory(person.id, query, key, chat?.tzOffset ?? 0, words),
+    recallDetail: (query, words) => recallMemory(userId, person.id, query, key, chat?.tzOffset ?? 0, words),
     voice,
     cap: capFor(total),
     // What the user tells about themself goes to their own profile, shared by every person (lib/self).

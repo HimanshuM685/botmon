@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { meaningOn } from "@/lib/ai/embed";
+import { vectorsOn } from "@/lib/vector-store";
 
 export const metadata = { title: "Privacy" };
 
-const UPDATED = "22 December 2026";
+const UPDATED = "28 December 2026";
 const CONTACT = "hello@himanshum.com";
 
 function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
@@ -19,8 +20,8 @@ const B = ({ children }: { children: React.ReactNode }) => <strong className="fo
 
 /** Training terms changed in a way that matters? Raise TRAINING_VERSION (lib/training/consent.ts) so everyone is asked again. */
 export default function Privacy() {
-  // Read when the page is built: turning the embedding server on or off needs a deploy, which rebuilds it.
-  const server = meaningOn();
+  // Read when the page is built: turning Qdrant or the embedding server on or off needs a deploy, which rebuilds it.
+  const vectors = vectorsOn(), server = meaningOn();
   const contact = <a href={`mailto:${CONTACT}`} className="link">{CONTACT}</a>;
   return (
     <main className="mx-auto max-w-2xl px-5 py-16 sm:px-8">
@@ -68,14 +69,17 @@ export default function Privacy() {
         <Section title="Who sees your chats">
           <p><B>Your AI provider.</B> When you run a read or talk to the coach, and while botmon works on them in the background, the chat, your timeline, your profile and your coach messages are sent to the AI provider whose key you added (Google, OpenAI, xAI, Groq, NVIDIA, or OpenRouter and the model hosts it uses), under that provider&apos;s terms.</p>
           <p><B>Us.</B> Nobody at botmon reads your chats. If you switched on training, people working on our models may look at samples with the names and contact details replaced as described above.</p>
-          <p><B>Services we run on.</B> Our hosting and database providers store and process data for us. Google handles sign-in.</p>
+          <p><B>Services we run on.</B> Our hosting and database providers store and process data for us.{vectors && " Qdrant, our vector database provider, stores the embeddings described below."} Google handles sign-in.</p>
         </Section>
 
         <Section title="How we store it">
           <p>Chats and API keys are encrypted with AES-256-GCM before being written to the database. botmon&apos;s server holds the key, because it has to read a chat to analyze it, so this is not end-to-end encryption. Reads, memories, notes and coach conversations are stored in the database without that extra encryption. AI keys are never sent back to your browser.</p>
-          <p>To find small details in long chats, each stretch of a chat is also stored as keyed hashes of its words (searchable, not readable){server
-            ? " and as an embedding: a list of numbers describing its meaning. To make and search these, that stretch of the chat, and what the coach looks up for you, are sent to an embedding server botmon runs itself. Some older embeddings, and those of the names and topics in your timeline, are made with your own AI key when it can."
-            : " and, when your AI key can make them, as an embedding: a list of numbers describing its meaning, made with your own key."}</p>
+          <p>To find small details in long chats, each stretch of a chat is also stored as keyed hashes of its words (searchable, not readable).</p>
+          {vectors && (
+            <p>So that things can be found by meaning, stretches of chat, timeline items and the names in them also get an embedding: a list of numbers describing what they mean. {server
+              ? "To make and search these, the text, and what the coach looks up for you, are sent to an embedding server botmon runs itself. Those of names, and some older ones, are made with your own AI key when it can."
+              : "They are made with your own AI key, when it can."} Embeddings are stored with Qdrant, with random IDs that link them to your account. No readable text is stored there, but embeddings can still hint at what a text was about, so we treat them as your personal data. They are erased within a day of what they were made from.</p>
+          )}
         </Section>
 
         <Section title="Keeping and deleting">

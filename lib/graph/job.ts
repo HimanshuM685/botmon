@@ -4,13 +4,15 @@ import { db } from "../db";
 import { chatMessages, currentChat, getActiveKey } from "../data";
 import { encrypt } from "../crypto";
 import { alive } from "../trash";
-import { budgetFor, embedModelFor } from "../ai/models";
+import { budgetFor } from "../ai/models";
 import { cheapAsk, type Ask, type Key } from "../ai/cheap";
 import { buildGraph, HUBS, UP } from "../graph";
 import { linkMemories, loadGraphRows, mergeNodes, syncGraph } from "../graph-store";
 import { acceptCategories, categoryAnswerSchema, categoryPrompt, needsCategory } from "./categories";
 import { acceptTriples, backfillAnswerSchema, backfillPrompt, needsTriples } from "./backfill";
-import { embedMissing } from "./vectors";
+import { embedMissing, labelSpace, unindexedNodes } from "./vectors";
+import { embedMemories, textSpace, unindexedMemories } from "../memory/episodes";
+import { vectorsReady } from "../vector-store";
 import { promoteMeEdges } from "../self/store";
 import { consolidateSelf } from "../self/job";
 import { acceptBetween, betweenAnswerSchema, betweenCandidates, betweenPrompt, needsPick } from "../between";
@@ -30,6 +32,8 @@ export const GRAPH_LOCK_MS = 90_000;
 export const GRAPH_RUNS_PER_HOUR = 20;
 /** A run stops starting new steps after this long: `after()` shares the route's maxDuration. */
 const JOB_MS = 45_000;
+/** Longest the memories are embedded for in one run; the rest is picked up next run. */
+const EMBED_MS = 20_000;
 const CATEGORY_BATCH = 25, BACKFILL_BATCH = 15, EVIDENCE_BATCH = 30, EVIDENCE_RETRY = 60;
 
 /** Same shape as claimModelRun (lib/model-lock.ts), on the graph columns. */
@@ -113,8 +117,11 @@ const promoteSelf: Step = async (person) => {
   if (owner) await promoteMeEdges(owner.userId, person);
 };
 
-/** Nodes without an embedding of this provider's model get one (nothing to do for providers that can't embed). */
-const embedLabels: Step = (person, _ask, key) => embedMissing(person.id, key);
+/** Names and memories without a vector get one (nothing to do where neither the key nor a server can embed). */
+const embedLabels: Step = async (person, _ask, key) => {
+  await embedMissing(person.id, key);
+  await embedMemories(person.id, key, Date.now() + EMBED_MS);
+};
 
 /**
  * Find the chat line behind each memory-backed edge, and how it was said. New edges are searched in the whole
@@ -170,18 +177,21 @@ async function findBetween(person: Person, ask: Ask) {
 /** Anything to do? Asked before claiming, so idle runs don't use up the hourly cap. */
 async function hasWork(personId: string, key: Key) {
   const p = await db.person.findUnique({ where: { id: personId }, select: { graphFactsAt: true, graphThroughAt: true } });
-  const model = embedModelFor(key.provider);
-  const [nodes, facts, chat, unmined, unembedded] = await Promise.all([
+  // Vectors only count as work while they can be stored: an outage must not use up the hourly runs.
+  const ready = await vectorsReady();
+  const names = ready ? labelSpace(key.provider) : null, texts = ready ? textSpace(key) : null;
+  const [nodes, facts, chat, unmined, unnamed, unsaid] = await Promise.all([
     // Same nodes needsCategory picks (lib/graph/categories.ts): ones already in a category tree aren't work, or every
     // scheduled run would start for nothing. Not marked done either: if they lose that link, they're asked then.
     db.memoryNode.count({ where: { personId, kind: "thing", categorizedAt: null, key: { notIn: [...HUBS] }, edgesOut: { none: { rel: { in: [...UP] } } }, edgesIn: { none: { rel: { in: [...UP] } } } } }),
     db.personFact.count({ where: { personId, ...alive, ...(p?.graphFactsAt ? { createdAt: { gt: p.graphFactsAt } } : {}) } }),
     db.chatUpload.findFirst({ ...currentChat(personId), select: { lastAt: true, betweenCipher: true } }), // not the chat itself: tens of MB
     db.memoryEdge.count({ where: { personId, quoteCipher: null, minedAt: null, fact: { ...alive } } }),
-    model ? db.memoryNode.count({ where: { personId, kind: { notIn: ["them", "me"] }, OR: [{ embedModel: null }, { embedModel: { not: model } }] } }) : 0,
+    names ? db.memoryNode.count({ where: unindexedNodes(personId, names) }) : 0,
+    texts ? db.personFact.count({ where: unindexedMemories(personId, texts) }) : 0,
   ]);
   const evidence = !!chat && (unmined > 0 || !p?.graphThroughAt || chat.lastAt > p.graphThroughAt);
-  return nodes + facts + unembedded > 0 || evidence || (!!chat && !chat.betweenCipher);
+  return nodes + facts + unnamed + unsaid > 0 || evidence || (!!chat && !chat.betweenCipher);
 }
 
 export async function runGraphJob(person: Person, key: Key) {

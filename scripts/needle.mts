@@ -19,7 +19,7 @@ import { encrypt } from "@/lib/crypto";
 import { meaningOn } from "@/lib/ai/embed";
 import { embedModelFor, PROVIDER_IDS, PROVIDERS, type ProviderId } from "@/lib/ai/models";
 import { rateLimit } from "@/lib/ai/limits";
-import { embedEpisodes, memoryWork, readDetails, syncEpisodes } from "@/lib/memory/episodes";
+import { embedEpisodes, embedMemories, memoryWork, readDetails, syncEpisodes } from "@/lib/memory/episodes";
 import { recallMemory } from "@/lib/memory/recall";
 import type { Msg } from "@/lib/parsers/types";
 
@@ -193,6 +193,7 @@ try {
       console.log(`  embed: ${left} sittings left`);
       return left === 0;
     });
+    await until("memories", async () => !(await embedMemories(person.id, key)));
     console.log(`embed: done, ${secs(t)}`);
   }
 
@@ -227,7 +228,7 @@ try {
       const words = await wordsFor(q);
       const t0 = Date.now();
       let out = "";
-      await until("recall", async () => ((out = await recallMemory(person.id, q, key, 0, words)), true));
+      await until("recall", async () => ((out = await recallMemory(user.id, person.id, q, key, 0, words)), true));
       times.push(Date.now() - t0);
       const hit = want.test(out), dated = hit && out.includes(day(msgs[at[i]].ts));
       if (hit) score[kind]++;

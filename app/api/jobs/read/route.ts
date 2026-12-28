@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { isId } from "@/lib/ids";
 import { chain, step, validToken } from "@/lib/read/job";
 
 export const maxDuration = 300; // STEP_MAX_MS
@@ -9,8 +10,8 @@ export const maxDuration = 300; // STEP_MAX_MS
  */
 export async function POST(req: Request) {
   const startedAt = Date.now();
-  const { chatId } = ((await req.json().catch(() => null)) ?? {}) as { chatId?: string };
-  if (!chatId || !validToken(chatId, req.headers.get("authorization")?.replace(/^Bearer /, "") ?? null))
+  const { chatId } = ((await req.json().catch(() => null)) ?? {}) as { chatId?: unknown };
+  if (!isId(chatId) || !validToken(chatId, req.headers.get("authorization")?.replace(/^Bearer /, "") ?? null))
     return Response.json({ error: "Forbidden" }, { status: 403 });
   const origin = new URL(req.url).origin;
   after(async () => {

@@ -16,6 +16,7 @@ import { auth, getSession, requireUser } from "@/lib/auth/server";
 import { db } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { MAX_PEOPLE, currentChat, getActiveKey, getPerson } from "@/lib/data";
+import { isId } from "@/lib/ids";
 import { alive } from "@/lib/trash";
 import { TRAINING_VERSION } from "@/lib/training/consent";
 import { MODELS_URL, parseModelList, PROVIDER_IDS, type ProviderId } from "@/lib/ai/models";
@@ -54,6 +55,7 @@ export async function savePerson(_: ActionState, form: FormData): Promise<Action
 
 export async function deletePerson(id: string, opts: { forgetMe?: boolean } = {}): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(id)) return { error: "Not found" };
   const res = await db.person.updateMany({ where: { id, userId: user.id, ...alive }, data: { deletedAt: new Date() } });
   if (!res.count) return { error: "Not found" };
   // "Forget what this chat taught about me": the user's lines from this person go now, not at purge.
@@ -259,6 +261,7 @@ function setDeleted(kind: TrashKind, id: string, deletedAt: Date | null) {
 /** Move one item to the trash. People use deletePerson. */
 export async function trashItem(kindInput: string, id: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(id)) return { error: "Not found" };
   const kind = trashKind.safeParse(kindInput);
   if (!kind.success) return { error: "Unknown item" };
   const item = await ownedItem(user.id, kind.data, id);
@@ -273,6 +276,7 @@ export async function trashItem(kindInput: string, id: string): Promise<ActionSt
 
 export async function restoreItem(kindInput: string, id: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(id)) return { error: "Not found" };
   const kind = trashKind.safeParse(kindInput);
   if (!kind.success) return { error: "Unknown item" };
   const item = await ownedItem(user.id, kind.data, id);
@@ -389,6 +393,7 @@ async function detachChat(chat: OwnedChat, now: Date) {
 
 export async function removeChat(chatId: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(chatId)) return { error: "Not found" };
   const chat = await ownedChat(user.id, chatId);
   if (!chat) return { error: "Not found" };
   const now = new Date();
@@ -402,6 +407,7 @@ export async function removeChat(chatId: string): Promise<ActionState> {
 
 export async function moveChat(chatId: string, toPersonId: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(chatId) || !isId(toPersonId)) return { error: "Not found" };
   const [chat, to] = await Promise.all([ownedChat(user.id, chatId), getPerson(user.id, toPersonId)]);
   if (!chat || !to || to.id === chat.personId) return { error: "Not found" };
   const now = new Date();
@@ -425,6 +431,7 @@ export async function moveChat(chatId: string, toPersonId: string): Promise<Acti
 /** An older read, loaded when picked from the history dropdown (the page only ships the latest in full). */
 export async function loadRead(id: string): Promise<Analysis | null> {
   const user = await requireUser();
+  if (!isId(id)) return null;
   const r = await db.analysis.findFirst({ where: { id, ...alive, person: { userId: user.id, ...alive } }, select: { result: true } });
   return (r?.result ?? null) as Analysis | null;
 }
@@ -451,7 +458,7 @@ export async function saveFact(_: ActionState, form: FormData): Promise<ActionSt
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const id = form.get("id")?.toString();
   if (id) {
-    const res = await db.personFact.updateMany({ where: { id, personId, ...alive }, data: parsed.data });
+    const res = await db.personFact.updateMany({ where: { id, personId, ...alive }, data: { ...parsed.data, vectorSpace: null } }); // its words changed: embedded again (embedMemories)
     if (!res.count) return { error: "Not found" };
     // The graph follows the tags: edges to things no longer tagged go, new tags are linked.
     await retagMemory(person, id, parsed.data.entities);
@@ -468,6 +475,7 @@ export async function saveFact(_: ActionState, form: FormData): Promise<ActionSt
 /** The chat line behind a graph edge, for the memory map: decrypted here, on demand, for the owner only. */
 export async function edgeQuote(edgeId: string): Promise<{ text: string; date: string; by: string } | null> {
   const user = await requireUser();
+  if (!isId(edgeId)) return null;
   const e = await db.memoryEdge.findFirst({
     where: { id: edgeId, person: { userId: user.id, ...alive }, fact: { ...alive } },
     select: { quoteCipher: true, quoteTs: true, quoteSender: true, person: { select: { name: true } } },
@@ -507,6 +515,7 @@ export async function saveTrait(_: ActionState, form: FormData): Promise<ActionS
 /** Pin a trait: it stays whatever happens to its evidence, and consolidation never merges it away. */
 export async function pinTrait(id: string, pinned: boolean): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(id) || typeof pinned !== "boolean") return { error: "Not found" };
   const res = await db.selfTrait.updateMany({ where: { id, userId: user.id, ...alive }, data: { pinned } });
   if (!res.count) return { error: "Not found" };
   revalidatePath("/me");
@@ -518,12 +527,14 @@ export async function pinTrait(id: string, pinned: boolean): Promise<ActionState
 /** What a coach reply was built from (the "why?" toggle). Owner-scoped through the thread's person. */
 export async function loadTrace(messageId: string): Promise<Record<string, unknown> | null> {
   const user = await requireUser();
+  if (!isId(messageId)) return null;
   const m = await db.coachMessage.findFirst({ where: { id: messageId, thread: { ...alive, OR: [{ person: { userId: user.id, ...alive } }, { userId: user.id }] } }, select: { trace: true } });
   return (m?.trace ?? null) as Record<string, unknown> | null;
 }
 
 export async function renameThread(id: string, title: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(id)) return { error: "Not found" };
   const t = z.string().trim().min(1).max(80).safeParse(title);
   if (!t.success) return { error: "Title must be 1–80 characters" };
   const res = await db.coachThread.updateMany({ where: { id, OR: [{ person: { userId: user.id } }, { userId: user.id }], ...alive }, data: { title: t.data } });
@@ -535,6 +546,7 @@ export async function renameThread(id: string, title: string): Promise<ActionSta
 /** Stop the person's background read (lib/read/job.ts). Parts already read are kept; the next run starts from there. */
 export async function stopRead(personId: string): Promise<ActionState> {
   const user = await requireUser();
+  if (!isId(personId)) return { error: "Not found" };
   const person = await getPerson(user.id, personId);
   const chat = person && (await db.chatUpload.findFirst({ ...currentChat(person.id), select: { id: true } }));
   if (!chat) return { error: "Not found" };

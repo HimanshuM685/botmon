@@ -1,8 +1,19 @@
 import "server-only";
+import { Prisma } from "@/generated/prisma/client";
 import { db } from "./db";
 import { purgeCutoff } from "./trash";
 import { pruneGraph } from "./graph-store";
 import { selfChanged } from "./self/store";
+import { sweepVectors, vectorsOn, type Kind } from "./vector-store";
+
+const TABLES: Record<Kind, string> = { sitting: "ChatEpisode", node: "MemoryNode", memory: "PersonFact" };
+/** Which of these rows are still in the database, trashed ones included. */
+async function existing(kind: Kind, ids: string[]) {
+  // A kind this version doesn't know: leave its points alone.
+  if (!TABLES[kind]) return new Set(ids);
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT "id" FROM ${Prisma.raw(`"${TABLES[kind]}"`)} WHERE "id" = ANY(${ids}::text[])`;
+  return new Set(rows.map((r) => r.id));
+}
 
 /** Permanently delete everything that has been in the trash for more than 30 days (run by hand: `npm run purge`). */
 export async function purgeExpired({ now = Date.now() }: { now?: number } = {}) {
@@ -53,5 +64,15 @@ export async function purgeExpired({ now = Date.now() }: { now?: number } = {}) 
       console.error("purge: account failed", id, (e as Error).message);
     }
   }
-  return { facts: facts.count, threads: threads.count, analyses: analyses.count, chats: chats.count, people: people.count, traits: traits.count, nodes, users, failed };
+  // Last, once every row that goes is gone: the vectors of erased rows, whichever way they went. Failing is reported, so
+  // the job shows as failed and the erase promise is not broken in silence; the next run catches up.
+  let vectors = 0;
+  if (vectorsOn())
+    try {
+      vectors = await sweepVectors(existing);
+    } catch (e) {
+      failed.push("vectors");
+      console.error("purge: vectors not swept", (e as Error)?.message);
+    }
+  return { vectors, facts: facts.count, threads: threads.count, analyses: analyses.count, chats: chats.count, people: people.count, traits: traits.count, nodes, users, failed };
 }

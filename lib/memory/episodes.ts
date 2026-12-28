@@ -2,9 +2,9 @@ import "server-only";
 import { generateText, Output } from "ai";
 import { db } from "../db";
 import { decrypt, encrypt } from "../crypto";
-import { embed } from "../graph/vectors";
+import { embed, ownerOf } from "../graph/vectors";
 import { budgetFor, embedModelFor, CHEAP_MODEL, type ProviderId } from "../ai/models";
-import { embedMeaning, MEANING_BATCH, MEANING_MODEL, meaningOn } from "../ai/embed";
+import { embedMeaning, MEANING_BATCH, MEANING_DIMS, MEANING_MODEL, meaningOn } from "../ai/embed";
 import { getModel } from "../ai/provider";
 import { seedFor } from "../ai/stream";
 import { buildDetailPrompt, type RelationId } from "../ai/prompt";
@@ -12,6 +12,7 @@ import { detailSchema, type DetailResult } from "../ai/schema";
 import { factsFromAnalysis, newFacts, normalizeFact } from "../facts";
 import { loadGraph, saveMemories } from "../graph-store";
 import { alive } from "../trash";
+import { spaceName, upsertVectors, vectorsOn, vectorsReady, type Where } from "../vector-store";
 import type { Msg } from "../parsers/types";
 import { splitEpisodes, termsOf, type EpisodeRange } from "./split";
 
@@ -21,7 +22,7 @@ import { splitEpisodes, termsOf, type EpisodeRange } from "./split";
  * - sync: the chat's sittings match its messages (new ones added, changed ones rebuilt), with their word hashes;
  * - details: each sitting is read once by the detail pass, so every small thing said lands on the timeline;
  * - embed: each sitting gets a meaning vector, from botmon's own server (lib/ai/embed.ts) or, without one, the user's key
- *   where it can embed.
+ *   where it can embed, kept in Qdrant (lib/vector-store.ts). Timeline memories get theirs the same way (embedMemories).
  */
 
 type Key = { provider: ProviderId; apiKey: string; model: string; budget?: number };
@@ -49,19 +50,26 @@ const EMBED_CALLS = 8;
  */
 export const EMBED_DIMS = 256;
 
-/** The model sittings are embedded with now: the server's when there is one, else the key's. Null: none can. */
-const embedsWith = (key: { provider: ProviderId } | null) => (meaningOn() ? MEANING_MODEL : key && embedModelFor(key.provider));
-/** The chat's sittings without a vector of that model. */
-const unembedded = (chatId: string, model: string) =>
-  meaningOn() ? { chatId, OR: [{ meaningModel: null }, { meaningModel: { not: model } }] } : { chatId, OR: [{ embedModel: null }, { embedModel: { not: model } }] };
+/** The vector space sittings and memories go into now: the server's when there is one, else the key's. Null: nothing can embed, or there is no vector store. */
+export function textSpace(key: { provider: ProviderId } | null) {
+  if (!vectorsOn()) return null;
+  return meaningOn() ? spaceName(MEANING_MODEL, MEANING_DIMS) : keySpace(key);
+}
+/** The space the user's own key embeds sittings and memories into, if it can. NVIDIA's model has one size only. */
+export function keySpace(key: { provider: ProviderId } | null) {
+  const model = key && embedModelFor(key.provider);
+  return model ? spaceName(model, key.provider === "NIM" ? 1024 : EMBED_DIMS) : null;
+}
+/** Rows without a vector in that space. */
+const unindexed = (space: string) => ({ OR: [{ vectorSpace: null }, { vectorSpace: { not: space } }] });
 
 /** Where the chat's sittings stand: what is left of each kind of work. */
 export async function memoryWork(chatId: string, key: { provider: ProviderId } | null) {
-  const model = embedsWith(key);
+  const space = textSpace(key);
   const [total, detailsLeft, embedLeft] = await Promise.all([
     db.chatEpisode.count({ where: { chatId } }),
     db.chatEpisode.count({ where: { chatId, detailsAt: null } }),
-    model ? db.chatEpisode.count({ where: unembedded(chatId, model) }) : 0,
+    space ? db.chatEpisode.count({ where: { chatId, ...unindexed(space) } }) : 0,
   ]);
   return { total, detailsLeft, embedLeft };
 }
@@ -213,41 +221,60 @@ async function saveDetails(person: Person, chat: Chat, key: Key, facts: Known[],
   rows.forEach((f, i) => facts.push({ id: ids[i], text: f.text, deletedAt: null, mentions: 1, lastSeenAt: f.lastSeenAt, updatedAt: now }));
 }
 
-const literal = (v: number[]) => `[${v.join(",")}]`;
+/**
+ * Embed texts and keep the vectors: batch by batch, each stored in Qdrant before its rows are marked. Returns how many.
+ * Throws when a batch fails; the ones before it are kept. `deadline` (epoch ms): no batch starts after it, and a call
+ * still running then is cut off.
+ */
+async function index<T extends { id: string }>(where: Where, space: string, key: { provider: ProviderId; apiKey: string } | null, rows: T[], textOf: (row: T) => string, mark: (rows: T[]) => Promise<unknown>, deadline?: number) {
+  // Before anything is embedded: an outage must not spend the user's quota on vectors that can't be kept.
+  if (!(await vectorsReady())) throw new Error("The vector store isn't ready");
+  const batch = batchFor(key);
+  let done = 0;
+  for (let i = 0; i < rows.length; i += batch) {
+    if (deadline && Date.now() > deadline) break;
+    const group = rows.slice(i, i + batch), texts = group.map(textOf);
+    const signal = deadline ? AbortSignal.timeout(Math.max(1, deadline - Date.now())) : undefined;
+    const vectors = meaningOn() ? await embedMeaning(texts, { strict: true, signal }) : await embed(key!, texts, { dims: EMBED_DIMS, strict: true, signal });
+    // One vector per row, or none saved: a short answer would leave rows marked with no vector.
+    if (!vectors || vectors.length !== group.length) throw new Error("Embedding failed");
+    await upsertVectors(where, space, group.map((r, n) => ({ id: r.id, vector: vectors[n] })));
+    await mark(group);
+    done += group.length;
+  }
+  return done;
+}
+const batchFor = (key: { provider: ProviderId } | null) => (meaningOn() ? MEANING_BATCH : embedBatch(key!.provider));
 
 /**
  * Meaning vectors for the next sittings without one: from the server (no key needed), or without a server from the
  * user's key. Nothing to do when neither can. Returns how many were embedded.
- * `deadline` (epoch ms): no group starts after it, and a call still running then is cut off.
  */
 export async function embedEpisodes(chatId: string, key: { provider: ProviderId; apiKey: string } | null, deadline?: number) {
-  const model = embedsWith(key);
-  if (!model) return 0;
-  const batch = meaningOn() ? MEANING_BATCH : embedBatch(key!.provider);
-  const rows = await db.chatEpisode.findMany({
-    where: unembedded(chatId, model),
-    orderBy: { fromTs: "asc" }, take: batch * EMBED_CALLS, select: { id: true, cipher: true },
-  });
-  let done = 0;
-  for (let i = 0; i < rows.length; i += batch) {
-    if (deadline && Date.now() > deadline) break;
-    const group = rows.slice(i, i + batch);
-    const signal = deadline ? AbortSignal.timeout(Math.max(1, deadline - Date.now())) : undefined;
-    const texts = group.map((r) => episodeLines(r.cipher).map((m) => `${m.sender}: ${m.text}`).join("\n").slice(0, 6_000));
-    const vectors = meaningOn() ? await embedMeaning(texts, { strict: true, signal }) : await embed(key!, texts, { dims: EMBED_DIMS, strict: true, signal });
-    // One vector per sitting, or none saved: a short answer would leave sittings marked embedded with no vector.
-    if (!vectors || vectors.length !== group.length) throw new Error("Embedding failed");
-    // One statement: a transaction of ~100 updates outlasts the transaction timeout on a far-away database.
-    const ids = group.map((r) => r.id), vecs = vectors.map(literal);
-    if (meaningOn())
-      await db.$executeRaw`UPDATE "ChatEpisode" AS e SET "meaning" = v.vec::halfvec(512), "meaningModel" = ${model}
-        FROM unnest(${ids}::text[], ${vecs}::text[]) AS v(id, vec) WHERE e."id" = v.id`;
-    else
-      await db.$executeRaw`UPDATE "ChatEpisode" AS e SET "embedding" = v.vec::vector, "embedModel" = ${model}
-        FROM unnest(${ids}::text[], ${vecs}::text[]) AS v(id, vec) WHERE e."id" = v.id`;
-    done += group.length;
-  }
-  return done;
+  const space = textSpace(key);
+  if (!space) return 0;
+  const rows = await db.chatEpisode.findMany({ where: { chatId, ...unindexed(space) }, orderBy: { fromTs: "asc" }, take: batchFor(key) * EMBED_CALLS, select: { id: true, cipher: true } });
+  if (!rows.length) return 0;
+  const { person } = await db.chatUpload.findUniqueOrThrow({ where: { id: chatId }, select: { person: { select: { userId: true } } } });
+  return index({ userId: person.userId, kind: "sitting", scope: chatId }, space, key, rows,
+    (r) => episodeLines(r.cipher).map((m) => `${m.sender}: ${m.text}`).join("\n").slice(0, 6_000),
+    (group) => db.chatEpisode.updateMany({ where: { id: { in: group.map((r) => r.id) } }, data: { vectorSpace: space } }), deadline);
+}
+
+/** Memories on the timeline without a vector in that space. */
+export const unindexedMemories = (personId: string, space: string) => ({ personId, ...alive, ...unindexed(space) });
+
+/** The same for the timeline: each memory found by what it means, not only by its words. */
+export async function embedMemories(personId: string, key: { provider: ProviderId; apiKey: string } | null, deadline?: number) {
+  const space = textSpace(key);
+  if (!space) return 0;
+  const rows = await db.personFact.findMany({ where: unindexedMemories(personId, space), orderBy: { createdAt: "asc" }, take: batchFor(key) * EMBED_CALLS, select: { id: true, text: true } });
+  if (!rows.length) return 0;
+  return index({ userId: await ownerOf(personId), kind: "memory", scope: personId }, space, key, rows, (r) => r.text,
+    // Only if the text is still what was embedded: one edited meanwhile stays unmarked and is embedded again.
+    // Raw, so updatedAt stays: this is not an edit (lib/facts.ts untouched).
+    (group) => db.$executeRaw`UPDATE "PersonFact" AS f SET "vectorSpace" = ${space}
+      FROM unnest(${group.map((r) => r.id)}::text[], ${group.map((r) => r.text)}::text[]) AS v(id, txt) WHERE f."id" = v.id AND f."text" = v.txt`, deadline);
 }
 
 /** The person's current chat: where recall looks. */

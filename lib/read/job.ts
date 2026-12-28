@@ -20,6 +20,7 @@ import { factsFromAnalysis, newFacts } from "@/lib/facts";
 import { loadGraph, pruneGraph, saveMemories } from "@/lib/graph-store";
 import { rssMb, scheduleGraphJob } from "@/lib/graph/job";
 import { toLocal } from "@/lib/stats";
+import { appOrigin } from "./origin";
 import { prepareRead } from "./run";
 import { embedEpisodes, memoryWork, readDetails, syncEpisodes } from "@/lib/memory/episodes";
 
@@ -78,8 +79,10 @@ export function validToken(chatId: string, token: string | null) {
  * answer: the request has arrived, and the chain can't be lost to this function ending first.
  */
 export async function chain(origin: string, chatId: string, delayMs = 0, startedAt = Date.now()) {
+  const app = appOrigin(origin);
+  if (!app) return console.error("read job: APP_URL is not set, so background reads can't run (lib/read/origin.ts)");
   await sleep(Math.max(0, Math.min(delayMs, STEP_MAX_MS - 30_000 - (Date.now() - startedAt))));
-  const res = await fetch(`${appOrigin(origin)}/api/jobs/read`, {
+  const res = await fetch(`${app}/api/jobs/read`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${jobToken(chatId)}` },
     body: JSON.stringify({ chatId }),
@@ -110,14 +113,6 @@ export async function startRead(origin: string, chat: { id: string; readMode: st
 
 /** Stop the read. A step still running finds its job gone and writes nothing more about it. */
 export const cancelRead = (chatId: string) => db.chatUpload.update({ where: { id: chatId }, data: { readMode: null, readJob: null, readNextAt: null, readWait: null } });
-
-/**
- * Where the job token is sent. Never taken from request headers when the deployment says its own URL: a forged
- * Host or X-Forwarded-Host would otherwise get the server to send a valid token anywhere. APP_URL overrides;
- * Netlify gives the production URL, or the branch URL on previews. Locally, the request's origin.
- */
-export const appOrigin = (fallback: string) =>
-  (process.env.APP_URL || (process.env.CONTEXT === "production" ? process.env.URL : process.env.DEPLOY_PRIME_URL) || fallback).replace(/\/$/, "");
 
 /** This request's own origin, read before `after()` (which can't read headers in a page). */
 export async function requestOrigin() {

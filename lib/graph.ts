@@ -15,7 +15,7 @@ export type Rel = (typeof RELS)[number];
 export const TRIPLE_RELS = RELS.filter((r) => r !== "MENTIONS") as Exclude<Rel, "MENTIONS">[];
 
 export type Triple = { from: string; rel: string; to: string; label?: string };
-export type GNode = { id: string; key: string; label: string; kind: string; aliases: string[]; /** The embedding model its label was embedded with, if any. */ embedModel?: string | null };
+export type GNode = { id: string; key: string; label: string; kind: string; aliases: string[]; /** The vector space its label is in (lib/vector-store.ts), if any. */ vectorSpace?: string | null };
 export type GEdge = {
   id: string; fromId: string; toId: string; rel: string; label: string | null; factId: string | null;
   /** Evidence, once the chat was mined for it (lib/graph/evidence.ts): when it was said, how, and by whom. */
