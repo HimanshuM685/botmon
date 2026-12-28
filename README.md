@@ -65,7 +65,7 @@ Google sign-in uses Neon's shared development credentials out of the box; localh
    `neon neon-auth oauth-provider add google --oauth-client-id ... --oauth-client-secret ...`
 2. Trust your domain: `neon neon-auth domain add https://<your-domain>`
 3. Vercel env vars: `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_AUTH_BASE_URL`, `NEON_AUTH_COOKIE_SECRET`, `ENCRYPTION_KEY`, `CRON_SECRET` (the daily trash purge refuses to run without it). `vercel.json` runs the app in Singapore (`sin1`), next to the database; if yours is elsewhere, change it to match.
-   On a host other than Vercel or Netlify, also set `APP_URL` to the app's own address (`https://<your-domain>`): background reads call it and don't start without it. This includes `npm start` on your own machine (`APP_URL=http://localhost:3000`).
+   On a host other than Vercel or Netlify, also set `APP_URL` to the app's own address (`https://<your-domain>`): background reads call it and don't start without it. This includes `npm start` on your own machine (`APP_URL=http://localhost:3000`). On Vercel, keep "Automatically expose System Environment Variables" on (Settings, Environment Variables), or set `APP_URL` for Production: reads need one of the two.
    Migrations run on production deploys (`vercel-build` runs `prisma migrate deploy`). Preview deploys skip them, so a pull request can't change the database before it is merged. Set `EMBED_URL` for Production only: a preview may run on a database without its newest columns.
 4. Custom SMTP for auth emails if you add email sign-in later: https://neon.com/docs/auth/production-checklist.md
 
@@ -75,7 +75,7 @@ Qdrant (search by meaning): use a [Qdrant Cloud](https://cloud.qdrant.io) cluste
 2. Run `npx prisma migrate deploy`, then `npm run vectors` (add `-- --dry-run` to only count). It creates the collection and copies the vectors still in Postgres, without AI calls. The version already running is not affected.
 3. Deploy, then run `npm run vectors` once more for what was written in between. It is safe to repeat.
 
-A free cluster has no backups, is suspended after a week without use and deleted after four: fine for trying it, not for real users. If the data is lost, run `npm run vectors` again (`-- --rebuild` if the collection still exists but is incomplete). Moving to another database host starts a new collection, so run it then too.
+A free cluster has no backups, is suspended after a week without use and deleted after four: fine for trying it, not for real users. If the data is lost, run `npm run vectors` again (`-- --rebuild` if the collection still exists but is incomplete). Moving to another database host starts a new collection, so run it then too, and delete the old collection in the Qdrant console: it still holds users' vectors, and the daily purge only cleans the current one.
 
 Embedding server (optional): run Qwen3-Embedding-0.6B behind an OpenAI-style `/v1/embeddings` (Text Embeddings Inference or vLLM) on HTTPS, with an API key and request logging off: it receives chat text. Set `EMBED_URL` (ending in `/v1`) and `EMBED_KEY`, deploy, then run `npm run embed` (needs Qdrant set up; uses `.env`, add `-- --dry-run` to preview) for the chats already stored. If the server is down, recall searches by words. Unset `EMBED_URL` and deploy to turn it off.
 

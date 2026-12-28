@@ -176,9 +176,9 @@ export async function step(chatId: string): Promise<{ again?: number }> {
       // ~1,000 texts a day, weeks for a 5-lakh chat. Recall uses the vectors there are and words for the rest; what
       // is left is embedded by the next read.
       const embedSome = async () => {
-        if (!memory.embedLeft || secs() > 150) return;
+        if (!memory.embedLeft || secs() > 150) return 0;
         // Cut off well before the step's time limit, so the step still saves its progress and frees its lock.
-        await embedEpisodes(chat.id, key!, startedAt + STEP_MAX_MS - 90_000).catch((e) => console.info("read job: embedding later", (e as Error)?.message?.slice(0, 160)));
+        return embedEpisodes(chat.id, key!, startedAt + STEP_MAX_MS - 90_000).catch((e) => (console.info("read job: embedding later", (e as Error)?.message?.slice(0, 160)), 0));
       };
       /** `run` may return a failure that came with progress: the tries reset, and the next step waits as it says. */
       const memoryStep = async (what: string, run: () => Promise<{ failure?: unknown } | unknown>) => {
@@ -194,9 +194,9 @@ export async function step(chatId: string): Promise<{ again?: number }> {
         await mine({ readNextAt: new Date(Date.now() + waitMs), readWait: partial?.wait ?? null, readTries: 0, readBadTries: 0, readRateTries: 0, readParts: parts, readPartsDone: done });
         return { again: waitMs };
       };
-      /** The read is done: the detail pass next if it has work, else the job ends. */
+      /** The read is done: the detail pass next if it or the meaning vectors have work, else the job ends. */
       const afterRead = async (data: Prisma.ChatUploadUpdateManyMutationInput) => {
-        const more = !synced || memory.detailsLeft > 0;
+        const more = !synced || memory.detailsLeft > 0 || memory.embedLeft > 0;
         const { count } = await mine(more ? { ...data, readMode: MEMORY_MODE, readNextAt: new Date(), readWait: null } : { ...data, readMode: null, readJob: null, readNextAt: null, readWait: null });
         return { count, next: more && count ? { again: 0 } : {} };
       };
@@ -204,7 +204,9 @@ export async function step(chatId: string): Promise<{ again?: number }> {
         if (!synced) return await memoryStep("sittings stored", () => chatMessages(chat.id).then((all) => syncEpisodes(chat, all)));
         if (memory.detailsLeft)
           return await memoryStep("details read", () => readDetails(person, chat, key!, { signal: callSignal(), temperature: chat.readBadTries > 0 ? 0.3 : 0, stillHere }));
-        await embedSome();
+        // Every detail read: only vectors are left. Another step while they come; a failure or no progress ends it.
+        const embedded = await embedSome();
+        if (embedded && embedded < memory.embedLeft) return (await mine({ readNextAt: new Date(), readWait: null }), { again: 0 });
         const { count } = await mine({ readMode: null, readJob: null, readNextAt: null, readWait: null, readTries: 0, readBadTries: 0, readRateTries: 0 });
         // What the detail pass saved gets its graph work too.
         if (count) scheduleGraphJob(person.userId, person);

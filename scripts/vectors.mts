@@ -6,8 +6,8 @@
 import "dotenv/config";
 import { Prisma } from "@/generated/prisma/client";
 import { db } from "@/lib/db";
-import { MEANING_MODEL } from "@/lib/ai/embed";
-import { collectionName, ensureCollection, isSpace, spaceName, upsertVectors, vectorsOn, type Kind } from "@/lib/vector-store";
+import { MEANING_MODEL, meaningOn } from "@/lib/ai/embed";
+import { collectionName, ensureCollection, hasCollection, isSpace, otherCollections, spaceName, upsertVectors, vectorsOn, type Kind } from "@/lib/vector-store";
 
 if (!vectorsOn()) {
   console.error("vectors: set QDRANT_URL to an https address first");
@@ -22,24 +22,27 @@ const TABLES = ["ChatEpisode", "MemoryNode", "PersonFact"].map((t) => Prisma.raw
 console.log(`Collection ${collectionName()}, database ${new URL(process.env.DATABASE_URL!).hostname}`);
 
 if (!dry) {
-  const created = await ensureCollection();
-  console.log(created ? "Created" : "Already there");
-  // A new collection is empty, whatever the rows say.
-  if (created || process.argv.includes("--rebuild"))
+  // A new collection is empty, whatever the rows say. Before it is made, not after: if making it fails halfway, the
+  // next run finds it there and would leave the rows marked as indexed.
+  if (!(await hasCollection()) || process.argv.includes("--rebuild"))
     for (const t of TABLES) await db.$executeRaw`UPDATE ${t} SET "vectorSpace" = NULL WHERE "vectorSpace" IS NOT NULL`;
+  console.log((await ensureCollection()) ? "Created" : "Already there");
 }
 
 type Row = { id: string; userId: string; scope: string; model: string; vector: string };
 const PAGE = 500;
+/** With the embedding server off, a sitting that also has a vector of its user's key keeps that one: it is what recall can search. */
+const server = meaningOn();
+const useServer = Prisma.sql`(e."meaning" IS NOT NULL AND (${server}::boolean OR e."embedding" IS NULL OR e."embedModel" IS NULL))`;
 /** The older vectors of one column, a page at a time in id order. */
 const SOURCES: { kind: Kind; page: (after: string) => Promise<Row[]> }[] = [
   {
-    // The embedding server's where there is one, else the user's key's.
+    // The embedding server's where it is on, else the user's key's.
     kind: "sitting",
     page: (after) => db.$queryRaw<Row[]>`
       SELECT e."id", p."userId", e."chatId" AS "scope",
-        CASE WHEN e."meaning" IS NOT NULL THEN ${MEANING_MODEL} ELSE e."embedModel" END AS "model",
-        CASE WHEN e."meaning" IS NOT NULL THEN e."meaning"::text ELSE e."embedding"::text END AS "vector"
+        CASE WHEN ${useServer} THEN ${MEANING_MODEL} ELSE e."embedModel" END AS "model",
+        CASE WHEN ${useServer} THEN e."meaning"::text ELSE e."embedding"::text END AS "vector"
       FROM "ChatEpisode" e JOIN "ChatUpload" c ON c."id" = e."chatId" JOIN "Person" p ON p."id" = c."personId"
       WHERE e."id" > ${after} AND e."vectorSpace" IS NULL AND (e."meaning" IS NOT NULL OR (e."embedding" IS NOT NULL AND e."embedModel" IS NOT NULL))
       ORDER BY e."id" LIMIT ${PAGE}`,
@@ -78,5 +81,8 @@ for (const { kind, page } of SOURCES) {
   }
   console.log(`${kind}s: ${copied} ${dry ? "to copy" : "copied"}${skipped ? `, ${skipped} of an older model left to be embedded again` : ""}`);
 }
+// A key limited to one collection may not list them: that is fine.
+const others = await otherCollections().catch(() => []);
+if (others.length) console.log(`Other botmon collections on this cluster: ${others.join(", ")}. If one belonged to a database you moved away from, delete it in the Qdrant console: nothing cleans it up. Another environment may still use it, so check first.`);
 console.log("Rows without a vector get one in the background: names and memories after the next coach message or read, sittings with the chat's next read.");
 await db.$disconnect();

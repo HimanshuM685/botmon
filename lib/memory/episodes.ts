@@ -264,11 +264,15 @@ export async function embedEpisodes(chatId: string, key: { provider: ProviderId;
 /** Memories on the timeline without a vector in that space. */
 export const unindexedMemories = (personId: string, space: string) => ({ personId, ...alive, ...unindexed(space) });
 
-/** The same for the timeline: each memory found by what it means, not only by its words. */
+/**
+ * The same for the timeline: each memory found by what it means, not only by its words. On the user's key one call at a
+ * time: this runs after every coach reply, and an old timeline must not use up a free key's day before the coach can
+ * embed the question it is asked.
+ */
 export async function embedMemories(personId: string, key: { provider: ProviderId; apiKey: string } | null, deadline?: number) {
   const space = textSpace(key);
   if (!space) return 0;
-  const rows = await db.personFact.findMany({ where: unindexedMemories(personId, space), orderBy: { createdAt: "asc" }, take: batchFor(key) * EMBED_CALLS, select: { id: true, text: true } });
+  const rows = await db.personFact.findMany({ where: unindexedMemories(personId, space), orderBy: { createdAt: "asc" }, take: batchFor(key) * (meaningOn() ? EMBED_CALLS : 1), select: { id: true, text: true } });
   if (!rows.length) return 0;
   return index({ userId: await ownerOf(personId), kind: "memory", scope: personId }, space, key, rows, (r) => r.text,
     // Only if the text is still what was embedded: one edited meanwhile stays unmarked and is embedded again.

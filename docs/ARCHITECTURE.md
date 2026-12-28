@@ -69,12 +69,12 @@ flowchart TD
   L --> R["[2026-02-01] Riya: i love wonton"]
 ```
 
-- **By meaning** finds "wonton" from "food". **By words** finds exact names and places. The two lists are merged by rank (`fuse` in `lib/memory/split.ts`), so something high in both wins.
+- **By meaning** finds "wonton" from "food". **By words** finds exact names and places. The two lists are merged by rank (`fuse` in `lib/memory/split.ts`), so something high in both wins. Memories are not merged this way: the ones with the asked words all stay, and the closest by meaning are added after them, marked as maybe about something else.
 - **The graph runs beside this.** The things your message names or means become starting nodes (`focusNodes`), and the graph gives the coach what is linked to them, with findings and evidence (`graph.brief` in `lib/graph.ts`). Vectors find the way in; the graph explains how things connect.
 
 ## Inside Qdrant
 
-One collection per database, named `botmon_<hash of the database host and name>`. A dev branch and production can share a cluster without touching each other's points.
+One collection per database, named `botmon_<hash of the database host, port and name>`. A dev branch and production can share a cluster without touching each other's points. For a database on localhost the machine's name is part of the hash too; `QDRANT_COLLECTION` sets the name by hand.
 
 Each point is one row:
 
@@ -106,13 +106,15 @@ Who makes the vectors:
 
 Deleting something puts it in the trash for 30 days. Its vector stays, because it can be restored, but every hit is checked against Postgres, so it is never shown.
 
-The daily purge (`lib/purge.ts`) erases expired rows and then sweeps Qdrant: any point whose row is gone is deleted. One sweep covers every way a row can vanish (purge, removed chat, merged names, rebuilt sittings), so no delete path can be forgotten. A row erased outside the purge loses its vector at the next daily run. If the sweep fails, the purge job reports failure and the next run catches up.
+The daily purge (`lib/purge.ts`) erases expired rows and then sweeps Qdrant: any point whose row is gone is deleted. One sweep covers every way a row can vanish (purge, removed chat, merged names, rebuilt sittings), so no delete path can be forgotten. A row erased outside the purge loses its vector at the next daily run. Editing a memory erases its old vector at once; if Qdrant is down then, the sweep does it. If the sweep fails, the purge job reports failure and the next run catches up.
 
 ## When something is down
 
 | What | Effect |
 |---|---|
 | Qdrant down, slow (over 2 s) or not set up | Recall searches by words, names match by spelling. Indexing waits, without spending AI quota. |
+| Database moved to another host | A new collection starts empty. Run `npm run vectors`, then delete the old collection by hand (the script lists it): the sweep never touches other collections. |
+| Rows moving to another model (`EMBED_URL` turned on) | Both spaces are searched until the move ends, so nothing goes missing. |
 | Embedding server down | Same, for that question. Indexing goes on with the next read. |
 | Qdrant data lost | No user data is lost. Run `npm run vectors`; what Postgres no longer has a copy of is embedded again in the background, on the users' keys unless `EMBED_URL` is set. |
 

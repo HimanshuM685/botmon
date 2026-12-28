@@ -72,15 +72,15 @@ const nodesOf = (userId: string, personId: string) => ({ userId, kind: "node" as
 
 /**
  * For each vector, the person's closest node of the same vector space, when it is close enough. `live`: the nodes that
- * exist now. A few are asked for, because the closest may be one that was merged or removed since.
+ * exist now. More are asked for, because the closest may be ones that were merged or removed since.
  */
 export async function nearestNodes(userId: string, personId: string, space: string, vectors: number[][], live: Set<string>, min = COSINE_MIN): Promise<(string | null)[]> {
-  return Promise.all(vectors.map(async (v) => (await searchVectors(nodesOf(userId, personId), space, v, { limit: 5, min })).find((id) => live.has(id)) ?? null));
+  return Promise.all(vectors.map(async (v) => (await searchVectors(nodesOf(userId, personId), space, v, { limit: 20, min })).find((id) => live.has(id)) ?? null));
 }
 
-export async function storeEmbeddings(userId: string, personId: string, space: string, rows: { id: string; vector: number[] }[]) {
+export async function storeEmbeddings(userId: string, personId: string, space: string, rows: { id: string; vector: number[] }[], quick = false) {
   if (!rows.length) return;
-  await upsertVectors(nodesOf(userId, personId), space, rows);
+  await upsertVectors(nodesOf(userId, personId), space, rows, quick);
   await db.memoryNode.updateMany({ where: { personId, id: { in: rows.map((r) => r.id) } }, data: { vectorSpace: space } });
 }
 
@@ -99,9 +99,9 @@ export async function resolveByMeaning(personId: string, key: Key | undefined, f
     const hits = await nearestNodes(userId, personId, space, vectors, live);
     const same = new Map(fresh.flatMap((n, i) => (hits[i] ? [[n.key, hits[i]!] as const] : [])));
     const rest = new Map(fresh.flatMap((n, i) => (hits[i] ? [] : [[n.key, vectors[i]] as const])));
-    // Not stored: the background job embeds them (embedMissing).
+    // Quick, because the user waits for this save. Not stored: the background job embeds them (embedMissing).
     const store = (created: GNode[]) =>
-      storeEmbeddings(userId, personId, space, created.flatMap((n) => (rest.has(n.key) ? [{ id: n.id, vector: rest.get(n.key)! }] : []))).catch((e) => console.error("vectors: names not stored", (e as Error)?.message));
+      storeEmbeddings(userId, personId, space, created.flatMap((n) => (rest.has(n.key) ? [{ id: n.id, vector: rest.get(n.key)! }] : [])), true).catch((e) => console.error("vectors: names not stored", (e as Error)?.message));
     return { same, store };
   } catch (e) {
     console.error("vectors: names not searched", (e as Error)?.message);
@@ -112,13 +112,13 @@ export async function resolveByMeaning(personId: string, key: Key | undefined, f
 /** The person's nodes without a vector in that space. */
 export const unindexedNodes = (personId: string, space: string) => ({ personId, kind: { notIn: ["them", "me"] }, OR: [{ vectorSpace: null }, { vectorSpace: { not: space } }] });
 
-/** Background: nodes that have no vector of this key's model yet get one. */
-export async function embedMissing(personId: string, key: Key, batch = 100) {
+/** Background: nodes that have no vector of this key's model yet get one. Throws when they can't be embedded or stored. */
+export async function embedMissing(personId: string, key: Key, signal?: AbortSignal, batch = 100) {
   const space = labelSpace(key.provider);
   if (!space) return;
   const todo = await db.memoryNode.findMany({ where: unindexedNodes(personId, space), take: batch, select: { id: true, label: true } });
   if (!todo.length || !(await vectorsReady())) return;
-  const vectors = await embed(key, todo.map((n) => n.label));
+  const vectors = await embed(key, todo.map((n) => n.label), { strict: true, signal });
   if (vectors) await storeEmbeddings(await ownerOf(personId), personId, space, todo.map((n, i) => ({ id: n.id, vector: vectors[i] })));
 }
 

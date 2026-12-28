@@ -16,6 +16,7 @@ import { auth, getSession, requireUser } from "@/lib/auth/server";
 import { db } from "@/lib/db";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { MAX_PEOPLE, currentChat, getActiveKey, getPerson } from "@/lib/data";
+import { deleteVectors, vectorsOn } from "@/lib/vector-store";
 import { isId } from "@/lib/ids";
 import { alive } from "@/lib/trash";
 import { TRAINING_VERSION } from "@/lib/training/consent";
@@ -460,6 +461,8 @@ export async function saveFact(_: ActionState, form: FormData): Promise<ActionSt
   if (id) {
     const res = await db.personFact.updateMany({ where: { id, personId, ...alive }, data: { ...parsed.data, vectorSpace: null } }); // its words changed: embedded again (embedMemories)
     if (!res.count) return { error: "Not found" };
+    // The old words' vector goes now; if Qdrant can't be reached, the daily sweep takes it (lib/purge.ts).
+    if (vectorsOn()) await deleteVectors("memory", [id]).catch((e) => console.error("vectors: old one not erased yet", (e as Error)?.message));
     // The graph follows the tags: edges to things no longer tagged go, new tags are linked.
     await retagMemory(person, id, parsed.data.entities);
   } else {

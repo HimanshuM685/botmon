@@ -24,8 +24,13 @@ type Key = { provider: ProviderId; apiKey: string };
 const SITTINGS = 6;
 const FACTS = 12;
 
-/** Memories found by meaning alone: fewer, because the closest there is may still not be close. */
-const FACTS_BY_MEANING = 8;
+/**
+ * Memories found by meaning alone: fewer, because the closest there is may still not be close. They fill the places the
+ * asked words left free, and get at least MEANING_MIN of their own; they never push out a memory that has the words.
+ */
+const FACTS_BY_MEANING = 8, MEANING_MIN = 4;
+/** Asked of Qdrant for those: far more, because trashed and erased memories keep their points for a while. */
+const FACTS_ASKED = 40;
 /** The coach is waiting: past this long the embedding server is skipped and words alone are searched. */
 const QUERY_MS = 2_000;
 
@@ -42,26 +47,38 @@ async function byWords(chatId: string, query: string): Promise<string[]> {
 
 type Found = { sittings: string[]; facts: string[] };
 
-/** Sittings and memories closest in meaning to the question: embedded once, both searched with it (lib/vector-store.ts). */
+/**
+ * Sittings and memories closest in meaning to the question (lib/vector-store.ts). Rows move from the key's space to the
+ * server's bit by bit, sittings and memories each at their own pace, so every space that holds some is searched and the
+ * answers are fused: nothing is out of reach on the way.
+ */
 async function byMeaning(userId: string, personId: string, chatId: string | null, query: string, key: Key | null): Promise<Found> {
-  const none = { sittings: [], facts: [] };
-  if (!vectorsOn()) return none;
-  const server = meaningOn() ? spaceName(MEANING_MODEL, MEANING_DIMS) : null, own = keySpace(key);
-  // Rows are moved to the server's space bit by bit: until it holds as many as the key's, the key's is searched.
-  const [n] = await db.$queryRaw<{ server: number; own: number }[]>`
-    SELECT count(*) FILTER (WHERE s = ${server})::int AS "server", count(*) FILTER (WHERE s = ${own})::int AS "own" FROM (
-      SELECT "vectorSpace" AS s FROM "ChatEpisode" WHERE "chatId" = ${chatId}
-      UNION ALL SELECT "vectorSpace" FROM "PersonFact" WHERE "personId" = ${personId} AND "deletedAt" IS NULL) AS rows`;
-  const useServer = n.server > 0 && n.server >= n.own;
-  const space = useServer ? server : n.own > 0 ? own : null;
-  if (!space) return none;
-  const [v] = (useServer ? await embedMeaning([query], { query: true, signal: AbortSignal.timeout(QUERY_MS) }) : await embed(key!, [query], { dims: EMBED_DIMS })) ?? [];
-  if (!v) return none;
-  const [sittings, facts] = await Promise.all([
-    chatId ? searchVectors({ userId, kind: "sitting", scope: chatId }, space, v, { limit: 20 }) : [],
-    searchVectors({ userId, kind: "memory", scope: personId }, space, v, { limit: FACTS_BY_MEANING }),
-  ]);
-  return { sittings, facts };
+  if (!vectorsOn()) return { sittings: [], facts: [] };
+  const server = meaningOn() ? spaceName(MEANING_MODEL, MEANING_DIMS) : null;
+  const spaces = [server, keySpace(key)].filter((s) => s !== null);
+  if (!spaces.length) return { sittings: [], facts: [] };
+  const held = await db.$queryRaw<{ kind: "sitting" | "memory"; space: string }[]>`
+    SELECT DISTINCT 'sitting' AS "kind", "vectorSpace" AS "space" FROM "ChatEpisode" WHERE "chatId" = ${chatId} AND "vectorSpace" = ANY(${spaces}::text[])
+    UNION ALL SELECT DISTINCT 'memory', "vectorSpace" FROM "PersonFact" WHERE "personId" = ${personId} AND "deletedAt" IS NULL AND "vectorSpace" = ANY(${spaces}::text[])`;
+  const found = await Promise.all(
+    [...new Set(held.map((r) => r.space))].map(async (space): Promise<Found> => {
+      const has = (kind: string) => held.some((r) => r.kind === kind && r.space === space);
+      try {
+        const [v] = (space === server ? await embedMeaning([query], { query: true, signal: AbortSignal.timeout(QUERY_MS) }) : await embed(key!, [query], { dims: EMBED_DIMS })) ?? [];
+        if (!v) return { sittings: [], facts: [] };
+        const [sittings, facts] = await Promise.all([
+          chatId && has("sitting") ? searchVectors({ userId, kind: "sitting", scope: chatId }, space, v, { limit: 20 }) : [],
+          has("memory") ? searchVectors({ userId, kind: "memory", scope: personId }, space, v, { limit: FACTS_ASKED }) : [],
+        ]);
+        return { sittings, facts };
+      } catch (e) {
+        console.error("recall: a vector space not searched", space, (e as Error)?.message);
+        return { sittings: [], facts: [] };
+      }
+    }),
+  );
+  const merged = (kind: keyof Found) => fuse(found.map((f) => f[kind])).map((x) => x.id);
+  return { sittings: merged("sittings"), facts: merged("facts") };
 }
 
 type Fact = { id: string; text: string; kind: string; happenedAt: Date | null; saidAt: Date | null; mentions: number };
@@ -100,15 +117,16 @@ export async function recallMemory(userId: string, personId: string, query: stri
     byMeaning(userId, personId, chat?.id ?? null, query, key).catch((e): Found => (console.error("recall: words only", (e as Error)?.message), { sittings: [], facts: [] })),
   ]);
   // Hits from the vector store are only ids: the rows come from here, within this person and chat and not in the trash,
-  // so one deleted since is simply not found. Twice as many are looked up as shown, to make up for those.
+  // so one deleted since is simply not found, nor is a memory edited since (vectorSpace null: the vector is of its old
+  // words). More are looked up than shown, to make up for those.
   const top = fuse([meaning.sittings, byWord]).slice(0, SITTINGS * 2).map((x) => x.id);
   const extra = meaning.facts.filter((id) => !said.some((f) => f.id === id));
   const [rows, more] = await Promise.all([
     top.length && chat ? db.chatEpisode.findMany({ where: { id: { in: top }, chatId: chat.id }, select: { id: true, cipher: true } }) : [],
-    extra.length ? db.personFact.findMany({ where: { id: { in: extra }, personId, ...alive }, select: { id: true, text: true, kind: true, happenedAt: true, saidAt: true, mentions: true } }) : [],
+    extra.length ? db.personFact.findMany({ where: { id: { in: extra }, personId, ...alive, vectorSpace: { not: null } }, select: { id: true, text: true, kind: true, happenedAt: true, saidAt: true, mentions: true } }) : [],
   ]);
-  const byId = new Map<string, Fact>([...said, ...more].map((f) => [f.id, f]));
-  const facts = fuse([said.map((f) => f.id), meaning.facts.filter((id) => byId.has(id))]).slice(0, FACTS).map((x) => byId.get(x.id)!);
+  const byId = new Map<string, Fact>(more.map((f) => [f.id, f]));
+  const near = extra.flatMap((id) => byId.get(id) ?? []).slice(0, Math.min(FACTS_BY_MEANING, Math.max(MEANING_MIN, FACTS - said.length)));
   const wanted = new Set(askedWords(asked));
   const sittings = top.filter((id) => rows.some((r) => r.id === id)).slice(0, SITTINGS).flatMap((id) => {
     const r = rows.find((x) => x.id === id);
@@ -121,10 +139,10 @@ export async function recallMemory(userId: string, personId: string, query: stri
     return [lines.slice(from, from + 14).map((m) => chatLine(m, tz)).join("\n")];
   });
   const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
+  const told = (f: Fact) => `- [${f.kind.toLowerCase()}${f.happenedAt ? ` ${day(f.happenedAt)}` : ""}] ${f.text}${f.saidAt ? ` (said ${day(f.saidAt)}` : " ("}${f.mentions > 1 ? `${f.saidAt ? ", " : ""}came up ${f.mentions} times` : ""})`.replace(" ()", "");
   const out = [
-    facts.length
-      ? `Memories:\n${facts.map((f) => `- [${f.kind.toLowerCase()}${f.happenedAt ? ` ${day(f.happenedAt)}` : ""}] ${f.text}${f.saidAt ? ` (said ${day(f.saidAt)}` : " ("}${f.mentions > 1 ? `${f.saidAt ? ", " : ""}came up ${f.mentions} times` : ""})`.replace(" ()", "")).join("\n")}`
-      : "",
+    said.length ? `Memories:\n${said.map(told).join("\n")}` : "",
+    near.length ? `Closest memories by meaning (may be about something else):\n${near.map(told).join("\n")}` : "",
     sittings.length ? `From the chat (${meaning.sittings.length ? "by meaning and words" : "by words"}):\n${sittings.join("\n--\n")}` : "",
   ].filter(Boolean);
   return out.length ? out.join("\n\n") : "Nothing in memory or the chat about that.";

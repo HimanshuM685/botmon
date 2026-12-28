@@ -1,5 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import { hostname as machine } from "node:os";
 import { QdrantClient } from "@qdrant/js-client-rest";
 import { safeUrl } from "./safe-url";
 
@@ -41,29 +42,48 @@ export const vectorsOn = () => safeUrl("QDRANT_URL", process.env.QDRANT_URL) !==
 /**
  * One collection per database, named after it: a dev branch and production can share a cluster, and the sweep of one
  * can't erase the other's points. A database that moves to another host starts a new collection (`npm run vectors`).
+ * QDRANT_COLLECTION names it instead, for a local database on a machine whose name changes.
  */
 export function collectionName(database = process.env.DATABASE_URL) {
+  if (process.env.QDRANT_COLLECTION) return process.env.QDRANT_COLLECTION;
   if (!database) throw new Error("DATABASE_URL is not set");
-  const { hostname, pathname } = new URL(database);
-  return `botmon_${createHash("sha256").update(hostname.replace("-pooler.", ".") + pathname).digest("hex").slice(0, 12)}`;
+  const { hostname, port, pathname } = new URL(database);
+  // Two databases on one machine differ only in their port. The default one is left out, spelled out or not.
+  const at = port && port !== "5432" ? `:${port}` : "";
+  // "localhost" is another database on every machine: the machine's name tells them apart.
+  const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname) ? `${machine()}/` : "";
+  return `botmon_${createHash("sha256").update(local + hostname.replace("-pooler.", ".") + at + pathname).digest("hex").slice(0, 12)}`;
 }
 
 /** Someone waits for a search; a write can take longer. */
 const SEARCH_MS = 2_000, WRITE_MS = 15_000;
+/**
+ * Where the client should connect. Left to itself it ignores a path and a written ":443", and takes 6333 when no port
+ * is given: right for Qdrant Cloud and plain http, wrong for a server behind an ordinary https address.
+ */
+export function endpoint(raw: string) {
+  const { protocol, hostname, pathname } = new URL(raw);
+  const written = raw.match(/^https?:\/\/[^/?#]*:(\d+)(?=[/?#]|$)/i)?.[1];
+  const port = written ? Number(written) : protocol === "https:" && !hostname.endsWith(".cloud.qdrant.io") ? 443 : 6333;
+  return { url: `${protocol}//${hostname}:${port}`, port, prefix: pathname.replace(/\/+$/, "") || undefined };
+}
 const clients = new Map<number, QdrantClient>();
 function client(timeout: number) {
   const url = safeUrl("QDRANT_URL", process.env.QDRANT_URL);
   if (!url) throw new Error("Qdrant is not set up");
   let c = clients.get(timeout);
-  if (!c) clients.set(timeout, (c = new QdrantClient({ url, apiKey: process.env.QDRANT_API_KEY || undefined, timeout, checkCompatibility: false })));
+  if (!c) clients.set(timeout, (c = new QdrantClient({ ...endpoint(url), apiKey: process.env.QDRANT_API_KEY || undefined, timeout, checkCompatibility: false })));
   return c;
 }
+
+/** Whether this database's collection was made. Throws when Qdrant can't answer. */
+export const hasCollection = async () => (await client(SEARCH_MS).collectionExists(collectionName())).exists;
 
 /** On, reachable and set up. Asked before embedding, so an outage doesn't spend the user's AI quota on vectors that can't be kept. */
 export async function vectorsReady() {
   if (!vectorsOn()) return false;
   try {
-    if ((await client(SEARCH_MS).collectionExists(collectionName())).exists) return true;
+    if (await hasCollection()) return true;
     console.error("vectors: no collection for this database yet; run `npm run vectors`");
   } catch (e) {
     console.error("vectors: Qdrant can't be reached", (e as Error)?.message);
@@ -80,11 +100,12 @@ export function pointId(kind: Kind, ref: string) {
 /**
  * Store vectors, returning once they can be searched. Mark the rows (`vectorSpace`) only after this: a crash in
  * between repeats the write, which is harmless; the other order would lose the vector for good.
+ * `quick`: someone is waiting, so give up as soon as a search would.
  */
-export async function upsertVectors({ userId, kind, scope }: Where, space: string, rows: { id: string; vector: number[] }[]) {
+export async function upsertVectors({ userId, kind, scope }: Where, space: string, rows: { id: string; vector: number[] }[], quick = false) {
   if (rows.some((r) => r.vector.length !== SPACES[space])) throw new Error(`Wrong vector size for ${space}`);
   for (let i = 0; i < rows.length; i += 200)
-    await client(WRITE_MS).upsert(collectionName(), {
+    await client(quick ? SEARCH_MS : WRITE_MS).upsert(collectionName(), {
       wait: true,
       points: rows.slice(i, i + 200).map((r) => ({ id: pointId(kind, r.id), vector: { [space]: r.vector }, payload: { userId, kind, scope, ref: r.id } })),
     });
@@ -105,27 +126,44 @@ export async function searchVectors({ userId, kind, scope }: Where, space: strin
   return points.map((p) => String(p.payload?.ref));
 }
 
+/** Erase rows' points now: what they were made from has changed. If this fails, the daily sweep does it. */
+export async function deleteVectors(kind: Kind, ids: string[]) {
+  await client(SEARCH_MS).delete(collectionName(), { wait: true, points: ids.map((id) => pointId(kind, id)) });
+}
+
 /**
- * Erase the points whose row is gone. Rows vanish in many ways (cascades, merged names, a wrong chat removed, a purge),
+ * Erase the points whose row is gone, or no longer stands behind them (edited since, `vectorSpace` null). Rows vanish in many ways (cascades, merged names, a wrong chat removed, a purge),
  * so instead of a hook on each, the daily purge compares. Until then a leftover point is harmless: hits are looked up.
- * `existing`: which of these row ids are still in the database, trashed ones included (they can be restored).
+ * `existing`: which of these rows still stand behind their point, trashed ones included (they can be restored).
+ * `erased` is told what went: a row marked in the very moment between the two must be unmarked, to be embedded again.
  * ponytail: reads every point's ids once a day; past a few million points, keep a table of deleted ids instead.
  */
-export async function sweepVectors(existing: (kind: Kind, ids: string[]) => Promise<Set<string>>) {
+export async function sweepVectors(existing: (kind: Kind, ids: string[]) => Promise<Set<string>>, erased: (kind: Kind, ids: string[]) => Promise<unknown>) {
   const c = client(WRITE_MS), name = collectionName();
-  let erased = 0, offset: string | number | undefined;
+  let count = 0, offset: string | number | undefined;
   do {
     const page = await c.scroll(name, { limit: 1_000, offset, with_payload: ["kind", "ref"], with_vector: false });
     const byKind = Map.groupBy(page.points, (p) => p.payload?.kind as Kind);
     for (const [kind, points] of byKind) {
       const alive = await existing(kind, points.map((p) => String(p.payload?.ref)));
-      const gone = points.filter((p) => !alive.has(String(p.payload?.ref))).map((p) => p.id);
-      if (gone.length) await c.delete(name, { wait: true, points: gone });
-      erased += gone.length;
+      const gone = points.filter((p) => !alive.has(String(p.payload?.ref)));
+      if (!gone.length) continue;
+      await c.delete(name, { wait: true, points: gone.map((p) => p.id) });
+      await erased(kind, gone.map((p) => String(p.payload?.ref)));
+      count += gone.length;
     }
     offset = (page.next_page_offset as string | number | null | undefined) ?? undefined;
   } while (offset !== undefined);
-  return erased;
+  return count;
+}
+
+/**
+ * Other botmon collections on this cluster: another environment's, or left behind by a database that moved. Only a
+ * person can tell which, so they are reported and never deleted.
+ */
+export async function otherCollections() {
+  const { collections } = await client(WRITE_MS).getCollections();
+  return collections.map((c) => c.name).filter((n) => n.startsWith("botmon_") && n !== collectionName());
 }
 
 /** Create this database's collection, or add what it lacks. Safe to repeat. Returns whether it was new. */

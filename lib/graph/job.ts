@@ -34,6 +34,8 @@ export const GRAPH_RUNS_PER_HOUR = 20;
 const JOB_MS = 45_000;
 /** Longest the memories are embedded for in one run; the rest is picked up next run. */
 const EMBED_MS = 20_000;
+/** Embedding stops this long after JOB_MS at the latest: its last write (up to 15 s) must still end within the lock. */
+const EMBED_OVER_MS = 15_000;
 const CATEGORY_BATCH = 25, BACKFILL_BATCH = 15, EVIDENCE_BATCH = 30, EVIDENCE_RETRY = 60;
 
 /** Same shape as claimModelRun (lib/model-lock.ts), on the graph columns. */
@@ -53,7 +55,8 @@ export async function claimGraphRun(personId: string, now = new Date()): Promise
 
 export const rssMb = () => Math.round(process.memoryUsage().rss / 1e6);
 
-type Step = (person: Person, ask: Ask, key: Key) => Promise<void>;
+/** `until`: when the run stops starting steps. */
+type Step = (person: Person, ask: Ask, key: Key, until: number) => Promise<void>;
 
 /** New things with nothing above them get up to two narrow parents. Each node is asked about once. */
 async function categorize(person: Person, ask: Ask) {
@@ -118,9 +121,11 @@ const promoteSelf: Step = async (person) => {
 };
 
 /** Names and memories without a vector get one (nothing to do where neither the key nor a server can embed). */
-const embedLabels: Step = async (person, _ask, key) => {
-  await embedMissing(person.id, key);
-  await embedMemories(person.id, key, Date.now() + EMBED_MS);
+const embedLabels: Step = async (person, _ask, key, until) => {
+  // Names failing doesn't stop the memories: they may come from the embedding server, not the key.
+  const failure: unknown = await embedMissing(person.id, key, AbortSignal.timeout(10_000)).then(() => null, (e) => e);
+  await embedMemories(person.id, key, Math.min(Date.now() + EMBED_MS, until + EMBED_OVER_MS));
+  if (failure) throw failure;
 };
 
 /**
@@ -201,16 +206,20 @@ export async function runGraphJob(person: Person, key: Key) {
   const counted = cheapAsk(key);
   const ask: Ask = (schema, prompt) => (calls++, counted(schema, prompt));
   const failed: string[] = [];
+  let notEmbedded = false;
   try {
     // Typed edges first, so the evidence step has them to work on in the same run.
-    for (const step of [backfillTriples, categorize, mineEvidence, findBetween, embedLabels, promoteSelf] as Step[]) {
-      if (Date.now() > until) break;
+    for (const step of [backfillTriples, categorize, mineEvidence, findBetween, promoteSelf, embedLabels] as Step[]) {
+      // promoteSelf always runs: a few quick queries, and nothing would start a run for it alone.
+      if (Date.now() > until && step !== promoteSelf) continue;
       // One step failing (a malformed answer, a rate limit) must not stop the others.
-      await step(person, ask, key).catch((e) => (failed.push(step.name), console.error(`graph job: ${step.name} failed`, key.provider, (e as Error)?.message)));
+      await step(person, ask, key, until).catch((e) => ((notEmbedded ||= step === embedLabels), failed.push(step.name), console.error(`graph job: ${step.name} failed`, key.provider, (e as Error)?.message)));
     }
     console.info(`graph job: ${calls} cheap-model calls (embeddings not counted) in ${Math.round((Date.now() - startedAt) / 1000)}s${failed.length ? `, failed: ${failed.join(", ")}` : ""} (rss ${rssMb()}MB)`);
   } finally {
-    await db.person.update({ where: { id: person.id }, data: { graphLockUntil: null } }).catch(() => undefined);
+    // Only embedding was left and it failed (quota used up, server down): the run is given back, so new memories
+    // later this hour still get their links.
+    await db.person.update({ where: { id: person.id }, data: { graphLockUntil: null, ...(notEmbedded && !calls ? { graphRuns: { decrement: 1 } } : {}) } }).catch(() => undefined);
   }
 }
 

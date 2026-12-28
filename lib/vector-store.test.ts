@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({ client: {} as Record<string, ReturnType<typeof imp
 vi.mock("server-only", () => ({}));
 vi.mock("@qdrant/js-client-rest", () => ({ QdrantClient: class { constructor() { return new Proxy({}, { get: (_t, k: string) => h.client[k] }); } } })); // the store keeps its client: each test swaps what is behind it
 
-const { collectionName, ensureCollection, pointId, searchVectors, spaceName, sweepVectors, upsertVectors, vectorsOn, vectorsReady } = await import("./vector-store");
+const { collectionName, deleteVectors, endpoint, ensureCollection, otherCollections, pointId, searchVectors, spaceName, sweepVectors, upsertVectors, vectorsOn, vectorsReady } = await import("./vector-store");
 const { embedModelFor } = await import("./ai/models");
 
 const where = { userId: "u1", kind: "memory" as const, scope: "p1" };
@@ -53,14 +53,16 @@ it("every search is held to one owner, kind and scope", async () => {
 it("sweeps only points whose row is gone, page by page", async () => {
   const page = (refs: string[]) => refs.map((ref) => ({ id: pointId("memory", ref), payload: { kind: "memory", ref } }));
   h.client.scroll = vi.fn().mockResolvedValueOnce({ points: page(["a", "gone"]), next_page_offset: "x" }).mockResolvedValueOnce({ points: page(["b"]), next_page_offset: null });
-  expect(await sweepVectors(async (_kind, ids) => new Set(ids.filter((id) => id !== "gone")))).toBe(1);
+  const erased = vi.fn(async () => undefined);
+  expect(await sweepVectors(async (_kind, ids) => new Set(ids.filter((id) => id !== "gone")), erased)).toBe(1);
+  expect(erased.mock.calls).toEqual([["memory", ["gone"]]]);
   expect(h.client.delete.mock.calls.map((c) => c[1].points)).toEqual([[pointId("memory", "gone")]]);
   expect(h.client.scroll.mock.calls[1][1].offset).toBe("x");
 });
 
 it("a sweep that can't read the database erases nothing", async () => {
   h.client.scroll = vi.fn(async () => ({ points: [{ id: "1", payload: { kind: "node", ref: "a" } }], next_page_offset: null }));
-  await expect(sweepVectors(() => Promise.reject(new Error("db down")))).rejects.toThrow("db down");
+  await expect(sweepVectors(() => Promise.reject(new Error("db down")), async () => undefined)).rejects.toThrow("db down");
   expect(h.client.delete).not.toHaveBeenCalled();
 });
 
@@ -68,7 +70,39 @@ it("one collection per database: pooled and direct addresses share it, a branch 
   const name = collectionName();
   expect(collectionName("postgres://other:pw@ep-a.x.neon.tech/db?sslmode=require")).toBe(name);
   expect(collectionName("postgres://u:p@ep-b.x.neon.tech/db")).not.toBe(name);
+  expect(collectionName("postgres://ep-a.x.neon.tech:5432/db")).toBe(name);
+  expect(collectionName("postgres://localhost:5433/db")).not.toBe(collectionName("postgres://localhost:5434/db"));
   expect(name).toMatch(/^botmon_[0-9a-f]{12}$/);
+  vi.stubEnv("QDRANT_COLLECTION", "botmon_mine");
+  expect(collectionName()).toBe("botmon_mine");
+  vi.stubEnv("QDRANT_COLLECTION", "");
+});
+
+it("localhost is another database on every machine", async () => {
+  const at = async (name: string) => {
+    vi.resetModules();
+    vi.doMock("node:os", () => ({ hostname: () => name }));
+    const { collectionName: of } = await import("./vector-store");
+    return [of("postgres://localhost/botmon"), of("postgres://ep-a.x.neon.tech/db")];
+  };
+  const [a, b] = [await at("mac-a"), await at("mac-b")];
+  vi.doUnmock("node:os");
+  expect(a[0]).not.toBe(b[0]);
+  expect(a[1]).toBe(b[1]); // a hosted one has the same name from everywhere
+});
+
+it.each([
+  ["https://id.eu.aws.cloud.qdrant.io", "https://id.eu.aws.cloud.qdrant.io:6333"],
+  ["https://q.example.com", "https://q.example.com"],
+  ["https://q.example.com:443/", "https://q.example.com"],
+  ["https://q.example.com:6333", "https://q.example.com:6333"],
+  ["https://example.com/qdrant/", "https://example.com/qdrant"],
+  ["http://localhost:7000", "http://localhost:7000"],
+  ["http://qdrant.internal", "http://qdrant.internal:6333"],
+])("%s is reached at %s", async (raw, want) => {
+  const { QdrantClient } = await vi.importActual<typeof import("@qdrant/js-client-rest")>("@qdrant/js-client-rest");
+  const uri = (new QdrantClient({ ...endpoint(raw), checkCompatibility: false }) as unknown as { _restUri: string })._restUri;
+  expect(uri.replace(/^(https:.*):443(?=\/|$)/, "$1")).toBe(want);
 });
 
 it("creates the collection with the owner as tenant, and adds what an older one lacks", async () => {
@@ -108,4 +142,14 @@ it("not ready when the collection is missing or Qdrant is down", async () => {
   expect(await vectorsReady()).toBe(false);
   h.client.collectionExists.mockRejectedValueOnce(new Error("fetch failed"));
   expect(await vectorsReady()).toBe(false);
+});
+
+it("an edited row's point is erased by the id it was stored under", async () => {
+  await deleteVectors("memory", ["f1"]);
+  expect(h.client.delete.mock.calls[0]).toEqual([collectionName(), { wait: true, points: [pointId("memory", "f1")] }]);
+});
+
+it("reports other botmon collections, never its own or someone else's", async () => {
+  h.client.getCollections = vi.fn(async () => ({ collections: ["botmon_old", collectionName(), "shop"].map((name) => ({ name })) }));
+  expect(await otherCollections()).toEqual(["botmon_old"]);
 });

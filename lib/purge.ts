@@ -7,13 +7,15 @@ import { selfChanged } from "./self/store";
 import { sweepVectors, vectorsOn, type Kind } from "./vector-store";
 
 const TABLES: Record<Kind, string> = { sitting: "ChatEpisode", node: "MemoryNode", memory: "PersonFact" };
-/** Which of these rows are still in the database, trashed ones included. */
+/** Which of these rows still stand behind their vector: in the database, trashed or not, and not edited since. */
 async function existing(kind: Kind, ids: string[]) {
   // A kind this version doesn't know: leave its points alone.
-  if (!TABLES[kind]) return new Set(ids);
-  const rows = await db.$queryRaw<{ id: string }[]>`SELECT "id" FROM ${Prisma.raw(`"${TABLES[kind]}"`)} WHERE "id" = ANY(${ids}::text[])`;
+  if (!Object.hasOwn(TABLES, kind)) return new Set(ids);
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT "id" FROM ${Prisma.raw(`"${TABLES[kind]}"`)} WHERE "id" = ANY(${ids}::text[]) AND "vectorSpace" IS NOT NULL`;
   return new Set(rows.map((r) => r.id));
 }
+/** Their points are gone: rows still there are embedded again. Raw, so updatedAt stays: not an edit. */
+const unmark = (kind: Kind, ids: string[]) => db.$executeRaw`UPDATE ${Prisma.raw(`"${TABLES[kind]}"`)} SET "vectorSpace" = NULL WHERE "id" = ANY(${ids}::text[]) AND "vectorSpace" IS NOT NULL`;
 
 /** Permanently delete everything that has been in the trash for more than 30 days (run by hand: `npm run purge`). */
 export async function purgeExpired({ now = Date.now() }: { now?: number } = {}) {
@@ -69,7 +71,7 @@ export async function purgeExpired({ now = Date.now() }: { now?: number } = {}) 
   let vectors = 0;
   if (vectorsOn())
     try {
-      vectors = await sweepVectors(existing);
+      vectors = await sweepVectors(existing, unmark);
     } catch (e) {
       failed.push("vectors");
       console.error("purge: vectors not swept", (e as Error)?.message);
